@@ -1,0 +1,281 @@
+# DataSentinel: Architecture & Workflow
+
+An autonomous platform that watches data pipelines, detects schema and data quality problems, finds the root cause, proposes and tests a fix, gets approval when needed, deploys it, and re-runs the affected workflows.
+
+## 1. Design principles
+
+- **One process to start.** A Python service with a scheduler, an API and a worker loop. No Kafka, Airflow or Kubernetes until a real need appears.
+- **The agent decides, the code enforces the limits.** An LLM agent (a free local model) investigates incidents and writes fixes by calling tools. Deterministic code owns the safety limits: the agent can only change pipeline YAML or SQL, every patch must pass the sandbox, and policy decides when a human must approve.
+- **Measured, not claimed.** A suite of broken-pipeline scenarios scores the agent on diagnosis accuracy, fix rate, attempts and false "fixed" claims.
+- **Never let bad data spread.** When an upstream pipeline fails a check, its downstream pipelines are paused (circuit breaker) and the bad batch is quarantined, not loaded.
+- **Every fix is reversible.** Pipeline definitions are versioned. A deploy is a new version, and a rollback goes back to the previous one.
+- **Humans approve risky changes.** A policy decides when a fix can auto-deploy and when it needs a person.
+
+## 2. Tech stack
+
+| Concern | Choice | Why |
+|---|---|---|
+| Language | Python 3.12 | Data ecosystem |
+| Warehouse (demo) | DuckDB | Embedded, fast SQL, easy sandbox copies |
+| Platform state | SQLite (stdlib `sqlite3`) | Incidents, runs, versions, audit log. Swap to Postgres later |
+| API + approval UI | FastAPI + one small HTML page | Approvals, incidents, lineage view |
+| SQL parsing / lineage | `sqlglot` | Column-level lineage from transform SQL |
+| Scheduling | Simple asyncio loop | Cron-like intervals per pipeline |
+| Agent model | Local open model via Ollama (free), through its OpenAI-compatible API (`openai` SDK) | No API cost. The same code works with any OpenAI-compatible endpoint by changing `LLM_BASE_URL` and `LLM_MODEL` |
+| Tests | `pytest` | |
+
+## 3. Components
+
+```
+                ┌──────────────────────────────────────────────────────────┐
+                │                    Pipeline Registry                     │
+                │  pipelines/*.yaml: source, contract, transform SQL,      │
+                │  target, depends_on, owner, criticality                  │
+                └───────────────┬──────────────────────────┬───────────────┘
+                                │                          │
+                         ┌──────▼──────┐            ┌──────▼──────┐
+   Sources ────────────▶ │   Runner    │──────────▶ │   Lineage   │
+   (DBs, APIs,           │ extract →   │            │   Graph     │
+    payments, WMS)       │ check →     │            │ (tables +   │
+                         │ transform → │            │  columns)   │
+                         │ load        │            └──────┬──────┘
+                         └──────┬──────┘                   │
+                                │ run results              │ impact
+                         ┌──────▼──────┐                   │
+                         │  Detector   │  schema drift,    │
+                         │             │  quality checks   │
+                         └──────┬──────┘                   │
+                                │ violation                │
+                    ┌───────────▼───────────────────────────▼─────────┐
+                    │              Incident Orchestrator              │
+                    │   (state machine, one incident per root event)  │
+                    └───────────────────────┬─────────────────────────┘
+                                            │ starts
+                    ┌───────────────────────▼─────────────────────────┐
+                    │                 Remediation Agent               │
+                    │   LLM tool-use loop: observe → hypothesize →    │
+                    │   patch → sandbox → revise (step + token budget)│
+                    └───────────────────────┬─────────────────────────┘
+                                            │ calls tools
+   ┌──────────────┬──────────────┬──────────┴───┬──────────────┬──────────────┐
+   │ Investigate  │   Lineage    │ Patch +      │  Approval    │ Deploy /     │
+   │ schema diff, │   impact,    │ Sandbox      │  Gate        │ Recover /    │
+   │ samples, SQL,│   columns    │ (guardrail:  │  (policy,    │ Validate /   │
+   │ run history  │              │  must pass)  │  human)      │ Rollback     │
+   └──────────────┴──────────────┴──────────────┴──────────────┴──────────────┘
+         All tool calls and agent reasoning go to the Audit Log (SQLite)
+                     and are shown live in the incident UI.
+```
+
+### 3.1 Pipeline Registry
+Each pipeline is a YAML file:
+
+```yaml
+id: orders_enriched
+source: { type: rest_api, url: http://localhost:9000/orders }
+contract:                       # expected schema + quality rules
+  columns:
+    order_id:    { type: string, unique: true, not_null: true }
+    customer_id: { type: string, not_null: true }
+    amount:      { type: double, min: 0 }
+    created_at:  { type: timestamp, max_age: 2h }
+  row_count: { min: 1 }
+transform: sql/orders_enriched.sql
+target: analytics.orders_enriched
+depends_on: [customers_clean]
+owner: data-team
+criticality: high               # high → always needs human approval
+```
+
+Versions are stored in SQLite (`pipeline_versions`) when they change, so every deploy can be rolled back.
+
+### 3.2 Connectors
+Thin extract functions that return a DuckDB relation or Arrow table:
+`rest_api`, `postgres`, `csv/file`. Payment, e-commerce and WMS sources are just instances of these.
+
+### 3.3 Runner
+For each scheduled pipeline: **extract → snapshot schema → run checks → transform → load**.
+If checks fail, the batch goes to `quarantine.<pipeline>` instead of the target, and the run is marked failed.
+
+### 3.4 Detector
+- **Schema drift:** compares the inferred schema of each batch with the contract and the last good snapshot. Reports added, removed, renamed (guessed) columns, type changes, and nesting changes (for JSON APIs).
+- **Data quality:** nulls, uniqueness, ranges, accepted values, row count, freshness, and distribution drift (mean, null rate and distinct count against the last 7 good runs).
+
+### 3.5 Lineage Graph
+Built from `depends_on` plus `sqlglot` parsing of each transform, down to the column level. It answers "which pipelines, tables and columns sit downstream of `orders.amount`?"
+
+### 3.6 Incident Orchestrator
+Groups violations from the same root event into one incident (for example, 12 failing pipelines caused by 1 API change) and drives it through the state machine (section 4).
+
+### 3.7 Remediation Agent
+An LLM tool-use loop that owns an incident from `IMPACT_ASSESSED` until it requests approval, or gives up and escalates.
+
+**Loop:** observe (call investigation tools) → write down a hypothesis → propose a patch → run it in the sandbox → read the failures → revise. It stops when the sandbox passes and it calls `submit_fix`, or calls `escalate` with a reason, or hits its budget (max 15 tool calls, 4 sandbox attempts, a token cap).
+
+**Tools** (plain Python functions, each with a JSON schema):
+
+| Tool | Does | Side effects |
+|---|---|---|
+| `get_incident` | Violations, quarantined batch ids, impact report | none |
+| `get_schema_diff(pipeline)` | Contract vs. observed vs. last good schema | none |
+| `query_sample(sql)` | Read-only SQL on the quarantined + last good batches (row-limited) | none |
+| `get_pipeline(pipeline)` | Current YAML + transform SQL | none |
+| `get_lineage(node, direction)` | Upstream/downstream tables and columns | none |
+| `get_run_history(pipeline, n)` | Recent runs, metrics, check results | none |
+| `run_sandbox(patch)` | Applies the patch in an in-memory copy, returns a pass/fail report | none (isolated) |
+| `submit_fix(patch, cause, confidence, explanation)` | Accepted only if the **same patch** passed the sandbox | moves incident to `TESTED` |
+| `escalate(reason)` | Hands the incident to a human with the agent's findings | moves incident to `ESCALATED` |
+
+The agent cannot deploy. Deploying happens only after the Approval Gate.
+
+**Structured output:** `submit_fix` requires `cause` to be one of `schema_change`, `source_outage`, `bad_values`, `volume_anomaly`, `transform_error`, plus a confidence score and a short explanation for the reviewer.
+
+**Model:** a 7–8B open model with tool-calling support (for example Qwen or Llama, whichever is current in Ollama) running locally. `llm.py` is the only file that talks to the model, through the OpenAI-compatible chat API, so switching to another model or a free hosted tier is a config change (`LLM_BASE_URL`, `LLM_MODEL`).
+
+Small models make more mistakes, so the design leans on its guardrails: narrow tools with clear schemas, short tool outputs (row-limited samples, compact diffs), sandbox feedback the agent can act on, and a hard step budget. The evaluation measures how well this works rather than assuming it.
+
+**Baseline:** a small rule-based fixer handles renames and type casts. It's the comparison in the evaluation, and the fallback when no model is running.
+
+### 3.8 Patches
+A patch is data, never code: `{pipeline, yaml_changes, sql}`. It is checked before it reaches the sandbox:
+- only the incident's own pipeline (or its direct extract mapping) can be changed,
+- the SQL must parse with `sqlglot` and be a single `SELECT`,
+- the contract itself cannot be changed. The agent fixes the data to fit the contract, not the other way round.
+
+### 3.9 Sandbox Tester
+Runs the patched pipeline on a **sample** (the quarantined batch plus the last good batch) in an in-memory DuckDB copy. It passes only if:
+- the output matches the contract,
+- all quality checks pass,
+- key metrics (row count, sums of numeric columns) stay within tolerance of the last good run,
+- downstream transforms still run on the new output.
+
+The report says exactly what failed, so the agent can fix it on the next attempt.
+
+### 3.10 Approval Gate
+Policy (in code, not up to the agent):
+- `criticality: high`, or confidence < 0.9, or the patch touches more than column mappings → **human approval** in the UI. The reviewer sees the diff, the sandbox report, the impact and the agent's reasoning trace.
+- Otherwise → auto-approve, recorded in the audit log.
+
+### 3.11 Deployer + Recovery Coordinator
+- Saves the patched definition as a new version and activates it.
+- Re-runs the failed pipeline on the quarantined batches, then each paused downstream pipeline **in topological order**, then lifts the circuit breaker.
+
+### 3.12 Post-deploy Validator
+Runs the contracts and quality checks on every downstream table touched. On failure: **automatic rollback** to the previous version, then the incident is escalated.
+
+## 4. Incident lifecycle
+
+```
+DETECTED → IMPACT_ASSESSED → DIAGNOSED → FIX_PROPOSED → TESTED
+   → (AWAITING_APPROVAL) → DEPLOYED → RECOVERING → VALIDATED → RESOLVED
+
+failure paths:
+  agent calls escalate, or runs out of budget  → ESCALATED
+  approval rejected .......................... → ESCALATED
+  VALIDATED fails ............ → ROLLED_BACK → ESCALATED
+```
+
+Each transition is a row in `incident_events`, which gives the audit trail.
+
+## 5. End-to-end workflow: the "API changed its response" scenario
+
+1. **Detect.** The `orders` API now returns `{"order": {"id":…, "total_amount":…}}` instead of a flat `{"order_id":…, "amount":…}`. The Runner's schema snapshot differs from the contract, and the Detector raises `schema_drift` on `orders_raw`. The batch is quarantined.
+2. **Identify affected pipelines.** The Lineage Graph returns every pipeline downstream of `orders_raw` (for example `orders_enriched`, `daily_revenue`, `customer_ltv`). The circuit breaker pauses them.
+3. **Trace dependencies.** Column-level lineage shows that `amount` feeds `daily_revenue.revenue` and `customer_ltv.ltv`, so the impact report lists the dashboards and tables at risk.
+4. **Determine the cause.** The agent calls `get_schema_diff` (flat columns missing, a new nested `order` object), then `query_sample` to compare `order.total_amount` with the last good `amount` (same type, similar distribution). Hypothesis: `schema_change` at the source, fields moved under `order.*`, `amount` renamed.
+5. **Propose a correction.** The agent writes a patch to the `orders_raw` extract that maps `order.id → order_id` and `order.total_amount → amount`.
+6. **Test on sample data.** First `run_sandbox` attempt: it fails because `created_at` is now an epoch integer. The agent reads the report, adds a `to_timestamp` cast, and the second attempt passes. It calls `submit_fix` with confidence 0.92.
+7. **Approval.** `orders_raw` is `criticality: high`, so a request appears in the UI with the diff, test results and impact. A human approves.
+8. **Deploy.** A new version of the pipeline is activated, and the old one is kept for rollback.
+9. **Recover and validate downstream.** The quarantined batches are reprocessed, the downstream pipelines run in order, and the Post-deploy Validator checks every touched table. The incident moves to `RESOLVED`. On failure, it rolls back automatically.
+
+## 6. Data model (SQLite)
+
+| Table | Holds |
+|---|---|
+| `pipeline_versions` | id, version, yaml, active, created_at, created_by |
+| `runs` | pipeline, version, status, rows, started/ended, error |
+| `schema_snapshots` | pipeline, run_id, schema_json |
+| `check_results` | run_id, check, passed, observed, expected |
+| `incidents` | id, state, root_pipeline, cause, confidence |
+| `incident_events` | incident_id, from_state, to_state, detail_json, at |
+| `agent_steps` | incident_id, step, tool, input_json, output_json, reasoning, tokens, at |
+| `fixes` | incident_id, attempt, patch, source (agent/rules), sandbox_report, passed |
+| `eval_results` | run_id, scenario, mode (agent/rules), diagnosed_ok, fixed, attempts, tokens, false_fix |
+| `approvals` | fix_id, decision, by, at, comment |
+
+## 7. Repository layout
+
+```
+datasentinel/
+  registry.py      # load + version pipeline YAML
+  connectors.py    # rest_api, postgres, csv
+  runner.py        # extract → check → transform → load, quarantine
+  detector.py      # schema drift + quality checks
+  lineage.py       # graph from depends_on + sqlglot
+  incidents.py     # state machine + orchestration
+  agent.py         # tool-use loop, budgets, stop conditions
+  tools.py         # tool functions + JSON schemas
+  rules_fixer.py   # rule-based baseline / no-API-key fallback
+  patches.py       # patch validation (scope, sqlglot, no contract edits)
+  sandbox.py       # test patch on sample data
+  deploy.py        # versioned deploy, recovery, rollback, validation
+  llm.py           # the only file that calls the model (OpenAI-compatible API)
+  api.py           # FastAPI: incidents, live agent trace, approvals, lineage
+  store.py         # SQLite schema + queries
+pipelines/         # YAML definitions
+sql/               # transform SQL
+demo/
+  mock_sources.py  # fake orders/payments/customers/WMS APIs with "break" switches
+  generate.py      # generates ~50 pipelines across 5 source systems
+eval/
+  scenarios/       # one YAML per broken scenario + its expected cause
+  run_eval.py      # runs every scenario in agent and rules mode, prints the scoreboard
+tests/
+```
+
+## 8. Evaluation
+
+Each scenario breaks one thing in the mock sources and records the true cause:
+
+| # | Scenario | Expected cause |
+|---|---|---|
+| 1 | Field renamed (`amount` → `total_amount`) | schema_change |
+| 2 | Flat fields moved into a nested object | schema_change |
+| 3 | Type change (`created_at` ISO string → epoch int) | schema_change |
+| 4 | Money changed from dollars to cents (values ×100) | bad_values |
+| 5 | Column dropped with no replacement | schema_change (escalate expected) |
+| 6 | API returns 0 rows | source_outage (escalate expected) |
+| 7 | Duplicate `order_id`s | bad_values |
+| 8 | Null spike in `customer_id` | bad_values |
+| 9 | Row count drops 80% | volume_anomaly |
+| 10 | Bad transform SQL deployed by a "developer" | transform_error |
+| 11 | Two changes at once (rename + type change) | schema_change |
+| 12 | Upstream break that only shows up 2 pipelines downstream | schema_change at the source |
+
+Scenarios 5 and 6 can't be fixed by a patch. The right answer is to escalate, which tests that the agent doesn't fake a fix.
+
+`run_eval.py` runs every scenario in **agent** and **rules** mode and prints:
+
+- **Diagnosis accuracy:** cause and root pipeline both correct
+- **Fix rate:** downstream data validated after the deploy
+- **False fix rate:** said "fixed" but post-deploy validation failed, or should have escalated (most important, should be 0)
+- **Average attempts, tool calls, tokens and time per incident**
+
+The agent-vs-rules table is the headline result for the README and your resume.
+
+## 9. Build plan
+
+| Phase | Deliverable | Done when |
+|---|---|---|
+| 1 | Registry, connectors, Runner, SQLite store, demo mock sources + 50 generated pipelines | All pipelines run green on a schedule |
+| 2 | Detector (schema drift + quality checks) + quarantine | Flipping the mock API's schema creates a failed run with a clear diff |
+| 3 | Lineage + impact + circuit breaker | Downstream pipelines pause, and the impact report lists them |
+| 4 | Incident state machine + tools + patch validation + sandbox + rules baseline | The rename scenario reaches `TESTED` in rules mode |
+| 5 | Remediation agent loop + agent trace logging | Scenarios 1–3 reach `TESTED` in agent mode, including a retry after a failed sandbox run |
+| 6 | Approval gate + UI (incident list, live agent trace, diff, approve/reject) + deploy, recovery, validation, rollback | The full API-change scenario reaches `RESOLVED` from the UI |
+| 7 | Evaluation suite + scoreboard + README with results and a demo GIF | `run_eval.py` prints the agent-vs-rules table for all 12 scenarios |
+
+## 10. Deliberately out of scope (for now)
+
+Distributed execution, streaming sources, Airflow/dbt integration, multi-user auth, and multiple cooperating agents. One agent with good tools is easier to explain, debug and measure. Each can be added behind the same interfaces later if needed.
