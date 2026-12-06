@@ -146,19 +146,16 @@ Small models make more mistakes, so the design leans on its guardrails: narrow t
 **Baseline:** a small rule-based fixer handles renames and type casts. It's the comparison in the evaluation, and the fallback when no model is running.
 
 ### 3.8 Patches
-A patch is data, never code: `{pipeline, yaml_changes, sql}`. It is checked before it reaches the sandbox:
-- only the incident's own pipeline (or its direct extract mapping) can be changed,
+A patch is data, never code: `{"pipeline": <id>, "transform": <SQL>}`, a new transform for the incident's root pipeline. A raw pipeline's transform reads its landed batch as `source`, so an API change is fixed by mapping the new shape back to the contract (for example `SELECT source."order"."id" AS order_id, ... FROM source`). Patches may come from an LLM, so `patches.py` treats them as untrusted:
+- only the incident's own pipeline can be changed, and only its transform. The contract can't be changed, so the fix has to make the data fit the contract, not the other way round,
 - the SQL must parse with `sqlglot` and be a single `SELECT`,
-- the contract itself cannot be changed. The agent fixes the data to fit the contract, not the other way round.
+- it may read only its declared inputs, `source` (raw pipelines) and its own CTEs. That blocks table functions (`read_text`, `query`, `glob`) and file paths used as tables,
+- functions that read the environment or files (`getenv`, `read_*`, ...) are refused.
 
 ### 3.9 Sandbox Tester
-Runs the patched pipeline on a **sample** (the quarantined batch plus the last good batch) in an in-memory DuckDB copy. It passes only if:
-- the output matches the contract,
-- all quality checks pass,
-- key metrics (row count, sums of numeric columns) stay within tolerance of the last good run,
-- downstream transforms still run on the new output.
+Copies the inputs (the quarantined batch for a raw pipeline, plus the warehouse tables the chain reads) into an in-memory DuckDB with **external access switched off and the configuration locked**. Then it runs the patched pipeline **and every pipeline downstream of it**, in order, with all their checks: contracts, schema against the last good run, and row count and mean drift against history. It passes only if the whole chain passes. That catches a fix that makes the root look fine but breaks a report three steps down.
 
-The report says exactly what failed, so the agent can fix it on the next attempt.
+It stops at the first failing pipeline and reports exactly what failed, so the fixer can correct the patch on the next attempt. Every attempt is stored in `fixes`. The warehouse is never touched.
 
 ### 3.10 Approval Gate
 Policy (in code, not up to the agent):
@@ -175,16 +172,19 @@ Runs the contracts and quality checks on every downstream table touched. On fail
 ## 4. Incident lifecycle
 
 ```
-DETECTED → IMPACT_ASSESSED → DIAGNOSED → FIX_PROPOSED → TESTED
-   → (AWAITING_APPROVAL) → DEPLOYED → RECOVERING → VALIDATED → RESOLVED
+DETECTED → IMPACT_ASSESSED → REMEDIATING → TESTED
+   → (AWAITING_APPROVAL) → DEPLOYED → RECOVERING → VALIDATED → RESOLVED       (Phase 6 adds these)
 
 failure paths:
-  agent calls escalate, or runs out of budget  → ESCALATED
-  approval rejected .......................... → ESCALATED
-  VALIDATED fails ............ → ROLLED_BACK → ESCALATED
+  fixer calls escalate, runs out of budget or crashes → ESCALATED
+  approval rejected ................................. → ESCALATED
+  VALIDATED fails ................... → ROLLED_BACK → ESCALATED
+  root pipeline succeeds again on its own (any open state) → RESOLVED
 ```
 
-Each transition is a row in `incident_events`, which gives the audit trail.
+An incident opens for every circuit breaker. `incidents.py` only allows the transitions above. Diagnosis and each patch attempt are recorded in the incident's `fixes` and events rather than being separate states. `submit_fix` and `escalate` refuse to act unless the incident is `REMEDIATING`. Each transition is a row in `incident_events`, which gives the audit trail.
+
+**Rules baseline (`rules_fixer.py`):** diagnoses the cause from the failed checks. Then, for schema changes on raw pipelines with a contract, it maps each missing contract column to the new field with the same type and the most similar name (`amount` ← `total_amount`, `order_id` ← `order.id`), or casts a retyped column back (epoch seconds → `TIMESTAMP`). It runs the patch through the same sandbox and `submit_fix` the agent will use. Everything else is escalated with its diagnosis.
 
 ## 5. End-to-end workflow: the "API changed its response" scenario
 
@@ -207,10 +207,10 @@ Each transition is a row in `incident_events`, which gives the audit trail.
 | `schema_snapshots` | pipeline, run_id, schema_json |
 | `check_results` | run_id, check, passed, observed, expected |
 | `breakers` | root_pipeline, run_id, reason, impact_json, opened_at, closed_at |
-| `incidents` | id, state, root_pipeline, cause, confidence |
+| `incidents` | id, breaker_id, state, root_pipeline, cause, confidence, explanation |
 | `incident_events` | incident_id, from_state, to_state, detail_json, at |
 | `agent_steps` | incident_id, step, tool, input_json, output_json, reasoning, tokens, at |
-| `fixes` | incident_id, attempt, patch, source (agent/rules), sandbox_report, passed |
+| `fixes` | incident_id, attempt, patch, source (agent/rules), sandbox_report, passed, submitted |
 | `eval_results` | run_id, scenario, mode (agent/rules), diagnosed_ok, fixed, attempts, tokens, false_fix |
 | `approvals` | fix_id, decision, by, at, comment |
 

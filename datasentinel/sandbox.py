@@ -1,0 +1,69 @@
+"""Try a patch on copies of the data, never on the warehouse."""
+import tempfile
+from pathlib import Path
+
+import duckdb
+
+from . import detector, lineage
+from .connectors import sql_str
+
+
+def workspace(con, copies: dict[str, str]):
+    """In-memory DuckDB holding copies of {name: relation in the warehouse connection}, with file and network access locked off."""
+    ws = duckdb.connect()
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, (name, relation) in enumerate(copies.items()):
+            path = Path(tmp) / f"{i}.parquet"
+            con.execute(f"COPY (SELECT * FROM {relation}) TO {sql_str(path)} (FORMAT parquet)")
+            if "." in name:
+                ws.execute(f"CREATE SCHEMA IF NOT EXISTS {name.split('.')[0]}")
+            ws.execute(f"CREATE TABLE {name} AS SELECT * FROM {sql_str(path)}")
+    ws.execute("SET enable_external_access = false")  # patched SQL may come from an LLM
+    ws.execute("SET lock_configuration = true")
+    return ws
+
+
+def existing_tables(con) -> set[str]:
+    return {f"{s}.{t}" for s, t in con.execute("SELECT schema_name, table_name FROM duckdb_tables() WHERE NOT temporary").fetchall()}
+
+
+def run(patched: dict, pipelines: dict, con, db, batch: str | None) -> dict:
+    """Run the patched pipeline and everything downstream of it on copies, with all their checks.
+
+    batch: the landed source file to test a raw pipeline on (the quarantined batch).
+    """
+    root = patched["id"]
+    chain = [root, *lineage.downstream(pipelines, root)]
+    produced = {pipelines[pid]["target"] for pid in chain}
+    inputs = {pipelines[d]["target"] for pid in chain for d in pipelines[pid]["depends_on"]} - produced
+    copies = {t: t for t in sorted(inputs & existing_tables(con))}  # a missing input shows up as a clear SQL error below
+    if patched["source"]["type"] != "warehouse":
+        if not batch:
+            return {"passed": False, "error": "no source batch to test on (the extract itself failed)", "pipelines": []}
+        copies["source"] = sql_str(batch)
+    ws = workspace(con, copies)
+    report = {"passed": True, "error": None, "pipelines": []}
+    try:
+        for pid in chain:
+            p = patched if pid == root else pipelines[pid]
+            entry = {"id": pid, "passed": False, "rows": None, "failures": []}
+            report["pipelines"].append(entry)
+            try:
+                ws.execute(f"CREATE OR REPLACE TEMP TABLE _output AS {p['transform']}")
+                _, checks = detector.check(ws, db, p, "_output")
+            except duckdb.Error as e:
+                entry["failures"].append(f"{type(e).__name__}: {e}")
+            else:
+                entry["rows"] = ws.execute("SELECT count(*) FROM _output").fetchone()[0]
+                entry["failures"] = [detector.describe(r) for r in checks if not r["passed"]]
+                if not entry["failures"]:
+                    ws.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
+                    ws.execute(f"CREATE OR REPLACE TABLE {p['target']} AS SELECT * FROM _output")
+            entry["passed"] = not entry["failures"]
+            if not entry["passed"]:
+                report["passed"] = False
+                report["not_run"] = chain[chain.index(pid) + 1:]  # stop at the first failure: one clear reason is the useful feedback
+                break
+    finally:
+        ws.close()
+    return report

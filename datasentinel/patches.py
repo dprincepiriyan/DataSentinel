@@ -1,0 +1,49 @@
+"""A patch replaces one pipeline's transform SQL. Patches can come from an LLM, so they are untrusted input."""
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import ParseError
+
+from . import registry
+
+# DuckDB functions that read files, the network or the environment
+BLOCKED_FUNCTIONS = {"getenv", "glob", "query", "query_table", "sniff_csv", "parquet_metadata", "parquet_schema"}
+
+
+class PatchError(ValueError):
+    pass
+
+
+def validate(patch: dict, root: str, pipelines: dict) -> dict:
+    """Return the patched pipeline definition, or raise PatchError saying what's wrong."""
+    if not isinstance(patch, dict) or set(patch) != {"pipeline", "transform"}:
+        raise PatchError('a patch is {"pipeline": <id>, "transform": <SQL>} and nothing else')
+    if patch["pipeline"] != root:
+        raise PatchError(f"only the incident's pipeline {root!r} may be patched, not {patch['pipeline']!r}")
+    sql = patch["transform"]
+    if not isinstance(sql, str) or not sql.strip():
+        raise PatchError("transform must be a non-empty SQL string")
+    try:
+        statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
+    except ParseError as e:
+        raise PatchError(f"SQL does not parse: {e}") from None
+    if len(statements) != 1 or not isinstance(statements[0], exp.Query):
+        raise PatchError("transform must be a single SELECT query")
+    tree = statements[0]
+
+    p = pipelines[root]
+    allowed = {pipelines[d]["target"] for d in p["depends_on"]} | {cte.alias for cte in tree.find_all(exp.CTE)}
+    if p["source"]["type"] != "warehouse":
+        allowed.add("source")
+    for table in tree.find_all(exp.Table):
+        name = f"{table.db}.{table.name}" if table.db else table.name
+        if not isinstance(table.this, exp.Identifier) or name not in allowed:
+            raise PatchError(f"may only read {sorted(allowed)}, not {table.sql('duckdb')}")
+    for func in tree.find_all(exp.Func):
+        name = (func.name if isinstance(func, exp.Anonymous) else func.sql_name()).lower()
+        if name in BLOCKED_FUNCTIONS or name.startswith("read_"):
+            raise PatchError(f"function {name} is not allowed")
+    try:
+        registry.check_reads(sql, p, pipelines)
+    except ValueError as e:
+        raise PatchError(str(e)) from None
+    return {**p, "transform": sql}

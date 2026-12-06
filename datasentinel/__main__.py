@@ -8,7 +8,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import registry, runner, store
+from . import incidents, registry, rules_fixer, runner, store, tools
 
 
 def main() -> int:
@@ -40,6 +40,11 @@ def main() -> int:
             print(f"  breaker open on {row['root_pipeline']}: {len(report['pipelines'])} pipelines paused"
                   f" ({len(high)} high criticality: {', '.join(high) or '-'}); {len(report['columns_at_risk'])} columns at risk;"
                   f" owners: {', '.join(report['owners'])}", flush=True)
+        incidents.sync(db)
+        for incident_id in tools.remediate(db, con, pipelines, rules_fixer.fix, "rules"):
+            inc = db.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
+            confidence = f", confidence {inc['confidence']}" if inc["confidence"] is not None else ""
+            print(f"  incident #{inc['id']} {inc['root_pipeline']}: {inc['state']} ({inc['cause']}{confidence}): {inc['explanation']}", flush=True)
         if args.once:
             return 1 if counts["failed"] or counts["paused"] else 0
         time.sleep(args.interval)

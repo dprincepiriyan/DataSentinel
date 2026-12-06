@@ -24,6 +24,16 @@ def downstream(pipelines: dict, root: str) -> list[str]:
     return [pid for pid in registry.order(pipelines) if pid in seen]
 
 
+def upstream(pipelines: dict, root: str) -> list[str]:
+    """Every pipeline root depends on, directly or not, upstream first."""
+    seen, stack = set(), [root]
+    while stack:
+        for dep in set(pipelines[stack.pop()]["depends_on"]) - seen:
+            seen.add(dep)
+            stack.append(dep)
+    return [pid for pid in registry.order(pipelines) if pid in seen]
+
+
 def warehouse_schema(con) -> dict:
     """{schema: {table: {column: type}}} as sqlglot expects it."""
     out = {}

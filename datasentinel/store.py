@@ -1,4 +1,4 @@
-"""Platform state in SQLite: pipeline versions, runs, schema snapshots, check results and circuit breakers."""
+"""Platform state in SQLite: pipeline versions, runs, checks, circuit breakers, incidents and fixes."""
 import sqlite3
 from datetime import datetime, timezone
 
@@ -44,6 +44,35 @@ CREATE TABLE IF NOT EXISTS breakers (       -- open circuit breaker: everything 
     impact_json   TEXT NOT NULL,
     opened_at     TEXT NOT NULL,
     closed_at     TEXT
+);
+CREATE TABLE IF NOT EXISTS incidents (      -- one per opened breaker; see incidents.py for the states
+    id            INTEGER PRIMARY KEY,
+    breaker_id    INTEGER NOT NULL UNIQUE REFERENCES breakers(id),
+    root_pipeline TEXT NOT NULL,
+    state         TEXT NOT NULL,
+    cause         TEXT,
+    confidence    REAL,
+    explanation   TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS incident_events (
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    from_state  TEXT,
+    to_state    TEXT NOT NULL,
+    detail_json TEXT,
+    at          TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fixes (          -- every patch tried in the sandbox
+    id            INTEGER PRIMARY KEY,
+    incident_id   INTEGER NOT NULL REFERENCES incidents(id),
+    attempt       INTEGER NOT NULL,
+    patch_json    TEXT NOT NULL,
+    source        TEXT NOT NULL,            -- rules | agent
+    sandbox_json  TEXT NOT NULL,
+    passed        INTEGER NOT NULL,
+    submitted     INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL
 );
 """
 

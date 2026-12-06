@@ -1,0 +1,215 @@
+"""What a remediator (the rules fixer now, the LLM agent in Phase 5) can do about one incident.
+
+Read tools never change anything. run_sandbox only touches copies. submit_fix and escalate are the only ways to
+finish, and submit_fix only accepts a patch that already passed the sandbox. Nothing here can deploy.
+"""
+import json
+from dataclasses import dataclass, field
+
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import ParseError
+
+from . import detector, incidents, lineage, patches, sandbox, store
+from .connectors import sql_str
+
+CAUSES = ("schema_change", "source_outage", "bad_values", "volume_anomaly", "transform_error")
+SAMPLE_LIMIT = 20
+
+
+class ToolError(ValueError):
+    """A bad tool call; the message is meant for the caller to read and correct."""
+
+
+@dataclass
+class Context:
+    incident_id: int
+    root: str
+    pipelines: dict
+    con: object             # warehouse DuckDB connection, only read through copies
+    db: object              # platform state (SQLite)
+    source: str = "rules"   # who is proposing patches: rules | agent
+    _sample_ws: object = field(default=None, repr=False)
+
+
+def _latest_run(ctx, pipeline, status=None):
+    sql = "SELECT * FROM runs WHERE pipeline = ? AND status != 'paused'" + (" AND status = ?" if status else "") + " ORDER BY id DESC LIMIT 1"
+    return ctx.db.execute(sql, (pipeline, status) if status else (pipeline,)).fetchone()
+
+
+def _failed_checks(ctx, run_id):
+    return [dict(r) for r in ctx.db.execute(
+        "SELECT check_name AS \"check\", observed, expected FROM check_results WHERE run_id = ? AND NOT passed", (run_id,))]
+
+
+def _pipeline(ctx, pipeline):
+    if pipeline not in ctx.pipelines:
+        raise ToolError(f"unknown pipeline {pipeline!r}")
+    return ctx.pipelines[pipeline]
+
+
+def get_incident(ctx) -> dict:
+    """The incident, the root pipeline's latest failure and the impact report."""
+    inc = ctx.db.execute("SELECT * FROM incidents WHERE id = ?", (ctx.incident_id,)).fetchone()
+    breaker = ctx.db.execute("SELECT * FROM breakers WHERE id = ?", (inc["breaker_id"],)).fetchone()
+    run = _latest_run(ctx, ctx.root, "failed")
+    return {
+        "incident_id": inc["id"], "state": inc["state"], "root_pipeline": ctx.root,
+        "error": run["error"], "rows": run["rows"], "has_batch": bool(run["batch_path"]),
+        "failed_checks": _failed_checks(ctx, run["id"]),
+        "impact": json.loads(breaker["impact_json"]),
+    }
+
+
+def get_pipeline(ctx, pipeline: str) -> dict:
+    p = _pipeline(ctx, pipeline)
+    return {k: p.get(k) for k in ("id", "source", "depends_on", "target", "contract", "transform", "owner", "criticality")}
+
+
+def get_schema_diff(ctx, pipeline: str) -> dict:
+    """Expected schema (contract, else last good run) vs the latest run's output schema."""
+    p = _pipeline(ctx, pipeline)
+    run = _latest_run(ctx, pipeline)
+    snap = run and ctx.db.execute("SELECT schema_json FROM schema_snapshots WHERE run_id = ?", (run["id"],)).fetchone()
+    if not snap:
+        return {"error": f"no schema recorded for {pipeline}'s latest run (it failed before producing output)"}
+    observed = json.loads(snap[0])
+    columns = p.get("contract", {}).get("columns")
+    if columns:
+        expected = {c: spec["type"] for c, spec in columns.items()}
+    else:
+        good = ctx.db.execute(
+            """SELECT s.schema_json FROM schema_snapshots s JOIN runs r ON r.id = s.run_id
+               WHERE r.pipeline = ? AND r.status = 'success' ORDER BY r.id DESC LIMIT 1""", (pipeline,)).fetchone()
+        expected = json.loads(good[0]) if good else observed
+    return {"expected": expected, "observed": observed, "diff": detector.diff_schema(expected, observed)}
+
+
+def get_lineage(ctx, pipeline: str, direction: str = "downstream") -> dict:
+    _pipeline(ctx, pipeline)
+    if direction not in ("upstream", "downstream"):
+        raise ToolError("direction must be upstream or downstream")
+    related = (lineage.upstream if direction == "upstream" else lineage.downstream)(ctx.pipelines, pipeline)
+    return {"pipeline": pipeline, direction: [{"id": pid, "target": ctx.pipelines[pid]["target"]} for pid in related]}
+
+
+def get_run_history(ctx, pipeline: str, n: int = 5) -> list[dict]:
+    _pipeline(ctx, pipeline)
+    runs = ctx.db.execute("SELECT * FROM runs WHERE pipeline = ? ORDER BY id DESC LIMIT ?", (pipeline, min(int(n), 20))).fetchall()
+    return [{"run_id": r["id"], "status": r["status"], "rows": r["rows"], "error": r["error"], "started_at": r["started_at"],
+             "failed_checks": [c["check"] for c in _failed_checks(ctx, r["id"])]} for r in runs]
+
+
+def query_sample(ctx, sql: str) -> dict:
+    """Read-only SQL over copies: `quarantined` (the root's latest failed output), `last_good` (its last good output)
+    and every upstream table under its warehouse name. At most SAMPLE_LIMIT rows come back."""
+    try:
+        statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
+    except ParseError as e:
+        raise ToolError(f"SQL does not parse: {e}") from None
+    if len(statements) != 1 or not isinstance(statements[0], exp.Query):
+        raise ToolError("only a single SELECT query is allowed")
+    if ctx._sample_ws is None:
+        ctx._sample_ws = sandbox.workspace(ctx.con, _sample_tables(ctx))
+    try:
+        cur = ctx._sample_ws.execute(f"SELECT * FROM ({sql}) LIMIT {SAMPLE_LIMIT}")
+    except Exception as e:
+        raise ToolError(f"{type(e).__name__}: {e}") from None
+    return {"columns": [d[0] for d in cur.description], "rows": [list(map(_plain, r)) for r in cur.fetchall()]}
+
+
+def _plain(value):
+    return value if isinstance(value, (int, float, str, bool, type(None))) else str(value)
+
+
+def _sample_tables(ctx) -> dict[str, str]:
+    p = ctx.pipelines[ctx.root]
+    existing = sandbox.existing_tables(ctx.con)
+    tables = {t: t for pid in lineage.upstream(ctx.pipelines, ctx.root) if (t := ctx.pipelines[pid]["target"]) in existing}
+    if f"quarantine.{ctx.root}" in existing:
+        tables["quarantined"] = f"quarantine.{ctx.root}"
+    if p["source"]["type"] != "warehouse":
+        good = _latest_run(ctx, ctx.root, "success")
+        if good and good["batch_path"]:
+            tables["last_good"] = sql_str(good["batch_path"])
+    elif p["target"] in existing:
+        tables["last_good"] = p["target"]
+    return tables
+
+
+def run_sandbox(ctx, patch: dict) -> dict:
+    """Validate the patch, then run it and everything downstream on copies. Every attempt is recorded."""
+    try:
+        patched = patches.validate(patch, ctx.root, ctx.pipelines)
+    except patches.PatchError as e:
+        report = {"passed": False, "error": f"invalid patch: {e}", "pipelines": []}
+    else:
+        failed = _latest_run(ctx, ctx.root, "failed")
+        report = sandbox.run(patched, ctx.pipelines, ctx.con, ctx.db, failed and failed["batch_path"])
+    attempt = ctx.db.execute("SELECT count(*) FROM fixes WHERE incident_id = ?", (ctx.incident_id,)).fetchone()[0] + 1
+    with ctx.db:
+        ctx.db.execute(
+            "INSERT INTO fixes (incident_id, attempt, patch_json, source, sandbox_json, passed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (ctx.incident_id, attempt, json.dumps(patch, sort_keys=True), ctx.source, json.dumps(report), report["passed"], store.now()))
+    return {"attempt": attempt, **report}
+
+
+def _require_remediating(ctx):
+    if (current := incidents.state(ctx.db, ctx.incident_id)) != "REMEDIATING":
+        raise ToolError(f"incident {ctx.incident_id} is {current}, not being remediated")
+
+
+def submit_fix(ctx, patch: dict, cause: str, confidence: float, explanation: str) -> dict:
+    """Finish with a fix. Only accepted for a patch that passed run_sandbox for this incident."""
+    _require_remediating(ctx)
+    if cause not in CAUSES:
+        raise ToolError(f"cause must be one of {CAUSES}")
+    if not 0 <= float(confidence) <= 1:
+        raise ToolError("confidence must be between 0 and 1")
+    fix = ctx.db.execute(
+        "SELECT id FROM fixes WHERE incident_id = ? AND patch_json = ? AND passed ORDER BY id DESC LIMIT 1",
+        (ctx.incident_id, json.dumps(patch, sort_keys=True))).fetchone()
+    if not fix:
+        raise ToolError("this exact patch has not passed run_sandbox; run it there first")
+    with ctx.db:
+        ctx.db.execute("UPDATE fixes SET submitted = 1 WHERE id = ?", (fix["id"],))
+        ctx.db.execute("UPDATE incidents SET cause = ?, confidence = ?, explanation = ? WHERE id = ?",
+                       (cause, float(confidence), explanation, ctx.incident_id))
+    incidents.transition(ctx.db, ctx.incident_id, "TESTED", {"fix_id": fix["id"], "cause": cause, "confidence": float(confidence)})
+    return {"accepted": True, "fix_id": fix["id"], "next": "waiting for approval and deployment"}
+
+
+def escalate(ctx, reason: str, cause: str | None = None) -> dict:
+    """Finish by handing the incident to a human, with what was found."""
+    _require_remediating(ctx)
+    if cause is not None and cause not in CAUSES:
+        raise ToolError(f"cause must be one of {CAUSES}")
+    with ctx.db:
+        ctx.db.execute("UPDATE incidents SET cause = ?, explanation = ? WHERE id = ?", (cause, reason, ctx.incident_id))
+    incidents.transition(ctx.db, ctx.incident_id, "ESCALATED", {"reason": reason, "cause": cause})
+    return {"escalated": True}
+
+
+def remediate(db, con, pipelines: dict, fixer, source: str) -> list[int]:
+    """Hand every incident waiting in IMPACT_ASSESSED to fixer(ctx). Returns the incident ids handled.
+
+    The fixer must finish with submit_fix or escalate; anything else (including a crash) escalates.
+    """
+    handled = []
+    for inc in db.execute("SELECT id, root_pipeline FROM incidents WHERE state = 'IMPACT_ASSESSED' ORDER BY id").fetchall():
+        if inc["root_pipeline"] not in pipelines:
+            continue
+        incidents.transition(db, inc["id"], "REMEDIATING", {"by": source})
+        ctx = Context(inc["id"], inc["root_pipeline"], pipelines, con, db, source)
+        problem = f"{source} fixer stopped without submitting a fix or escalating"
+        try:
+            fixer(ctx)
+        except Exception as e:  # a broken fixer must not leave the incident stuck or crash the platform
+            problem = f"{source} fixer crashed: {type(e).__name__}: {e}"
+        finally:
+            if ctx._sample_ws is not None:
+                ctx._sample_ws.close()
+        if incidents.state(db, inc["id"]) == "REMEDIATING":
+            escalate(ctx, problem)
+        handled.append(inc["id"])
+    return handled

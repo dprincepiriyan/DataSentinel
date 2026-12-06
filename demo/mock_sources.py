@@ -7,7 +7,7 @@ Data is seeded, so every call returns the same records until a break is switched
 """
 import json
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import cache
 from pathlib import Path
 from random import Random
@@ -95,7 +95,7 @@ BREAKS = {  # name: (resource, records -> broken records); each mimics a real up
     "rename_field": ("payments", lambda rs: [{**_drop(r, "amount"), "total_amount": r["amount"]} for r in rs]),
     "nest_fields": ("orders", lambda rs: [{"order": {"id": r["order_id"], "customer_id": r["customer_id"], "status": r["status"],
                                                      "currency": r["currency"]}, "created_at": r["created_at"]} for r in rs]),
-    "type_change": ("orders", lambda rs: [{**r, "created_at": int(datetime.fromisoformat(r["created_at"]).timestamp())} for r in rs]),
+    "type_change": ("orders", lambda rs: [{**r, "created_at": int(datetime.fromisoformat(r["created_at"]).replace(tzinfo=timezone.utc).timestamp())} for r in rs]),
     "cents": ("payments", lambda rs: [{**r, "amount": round(r["amount"] * 100, 2)} for r in rs]),
     "drop_column": ("order_items", lambda rs: [_drop(r, "unit_price") for r in rs]),
     "empty": ("shipments", lambda rs: []),
