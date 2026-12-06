@@ -119,31 +119,34 @@ Groups violations from the same root event into one incident (for example, 12 fa
 ### 3.7 Remediation Agent
 An LLM tool-use loop that owns an incident from `IMPACT_ASSESSED` until it requests approval, or gives up and escalates.
 
-**Loop:** observe (call investigation tools) → write down a hypothesis → propose a patch → run it in the sandbox → read the failures → revise. It stops when the sandbox passes and it calls `submit_fix`, or calls `escalate` with a reason, or hits its budget (max 15 tool calls, 4 sandbox attempts, a token cap).
+**Loop:** observe (call investigation tools) → write down a hypothesis → propose a patch → run it in the sandbox → read the failures → revise. It stops when the sandbox passes and it calls `submit_fix`, or calls `escalate` with a reason, or hits its budget (15 model calls, 4 sandbox runs, 80k tokens). Running out of budget escalates.
 
-**Tools** (plain Python functions, each with a JSON schema):
+The first message is a **briefing**: the incident (failed checks, error, impact summary), the failed pipeline's definition and its schema diff. That saves a small model three tool calls.
+
+**Tools** (`agent.py` holds the JSON schemas, over the functions in `tools.py`):
 
 | Tool | Does | Side effects |
 |---|---|---|
-| `get_incident` | Violations, quarantined batch ids, impact report | none |
-| `get_schema_diff(pipeline)` | Contract vs. observed vs. last good schema | none |
-| `query_sample(sql)` | Read-only SQL on the quarantined + last good batches (row-limited) | none |
-| `get_pipeline(pipeline)` | Current YAML + transform SQL | none |
-| `get_lineage(node, direction)` | Upstream/downstream tables and columns | none |
-| `get_run_history(pipeline, n)` | Recent runs, metrics, check results | none |
-| `run_sandbox(patch)` | Applies the patch in an in-memory copy, returns a pass/fail report | none (isolated) |
-| `submit_fix(patch, cause, confidence, explanation)` | Accepted only if the **same patch** passed the sandbox | moves incident to `TESTED` |
-| `escalate(reason)` | Hands the incident to a human with the agent's findings | moves incident to `ESCALATED` |
+| `get_pipeline(pipeline)` | Definition: source, depends_on, target, contract, transform SQL | none |
+| `get_schema_diff(pipeline)` | Expected (contract or last good run) vs. observed schema of the latest run | none |
+| `get_lineage(pipeline, direction)` | Upstream or downstream pipelines | none |
+| `get_run_history(pipeline, n)` | Recent runs, errors, failed checks | none |
+| `query_sample(sql)` | One read-only SELECT on copies: `quarantined`, `last_good` and all upstream tables (20 rows max) | none (locked copy) |
+| `run_sandbox(transform)` | Validates the SQL as a patch, runs it and everything downstream on copies, returns a numbered attempt with pass/fail per pipeline | none (isolated) |
+| `submit_fix(attempt, cause, confidence, explanation)` | Accepted only if that attempt **passed** the sandbox. The model never retypes the patch | moves incident to `TESTED` |
+| `escalate(reason, cause)` | Hands the incident to a human with the agent's findings | moves incident to `ESCALATED` |
+
+A bad call (unknown tool, malformed JSON, wrong arguments, unsafe SQL) is returned to the model as an error it can correct. It doesn't crash the loop. Every model turn and tool call is stored in `agent_steps` with its input, output, reasoning and tokens.
 
 The agent cannot deploy. Deploying happens only after the Approval Gate.
 
 **Structured output:** `submit_fix` requires `cause` to be one of `schema_change`, `source_outage`, `bad_values`, `volume_anomaly`, `transform_error`, plus a confidence score and a short explanation for the reviewer.
 
-**Model:** a 7–8B open model with tool-calling support (for example Qwen or Llama, whichever is current in Ollama) running locally. `llm.py` is the only file that talks to the model, through the OpenAI-compatible chat API, so switching to another model or a free hosted tier is a config change (`LLM_BASE_URL`, `LLM_MODEL`).
+**Model:** a 7–8B open model with tool-calling support running locally in Ollama (default `qwen3:8b`). `llm.py` is the only file that talks to the model, through the OpenAI-compatible chat API, so switching to another model or a free hosted tier is a config change (`LLM_BASE_URL`, `LLM_MODEL`).
 
 Small models make more mistakes, so the design leans on its guardrails: narrow tools with clear schemas, short tool outputs (row-limited samples, compact diffs), sandbox feedback the agent can act on, and a hard step budget. The evaluation measures how well this works rather than assuming it.
 
-**Baseline:** a small rule-based fixer handles renames and type casts. It's the comparison in the evaluation, and the fallback when no model is running.
+**Baseline:** a small rule-based fixer handles renames and type casts. It's the comparison in the evaluation, and the fallback when no model is running (`python -m datasentinel --fixer rules`, or automatically when the model endpoint is unreachable).
 
 ### 3.8 Patches
 A patch is data, never code: `{"pipeline": <id>, "transform": <SQL>}`, a new transform for the incident's root pipeline. A raw pipeline's transform reads its landed batch as `source`, so an API change is fixed by mapping the new shape back to the contract (for example `SELECT source."order"."id" AS order_id, ... FROM source`). Patches may come from an LLM, so `patches.py` treats them as untrusted:

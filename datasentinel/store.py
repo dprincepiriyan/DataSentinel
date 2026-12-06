@@ -74,6 +74,16 @@ CREATE TABLE IF NOT EXISTS fixes (          -- every patch tried in the sandbox
     submitted     INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agent_steps (    -- the agent's full trace: every model turn and tool call
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    step        INTEGER NOT NULL,
+    tool        TEXT,                       -- NULL when the model answered without calling a tool
+    input_json  TEXT,
+    output_json TEXT,
+    reasoning   TEXT,
+    tokens      INTEGER,
+    at          TEXT NOT NULL
+);
 """
 
 

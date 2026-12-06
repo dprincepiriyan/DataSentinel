@@ -10,6 +10,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 2 (done):** data contracts, schema drift and quality checks, drift against history, and quarantine of bad output.
 - **Phase 3 (done):** pipeline and column lineage, impact reports, and circuit breakers that pause everything downstream of a failure.
 - **Phase 4 (done):** incidents, remediation tools, patch validation, a locked sandbox that tests a fix on the whole downstream chain, and a rule-based fixer as the baseline.
+- **Phase 5 (in progress):** an LLM remediation agent (tool-use loop, budgets, full trace) for a free local model through Ollama. The loop is tested with a scripted model; real-model runs are next.
 
 ## Quickstart
 
@@ -39,5 +40,17 @@ curl -X POST localhost:9000/admin/reset
 ```
 
 Other breaks: `nest_fields`, `type_change`, `drop_column`, `cents`, `empty`, `duplicates`, `null_spike`, `volume_drop`, `currency_case` (only visible downstream, in `fct_orders`). Quarantined output is in the `quarantine` schema.
+
+### The agent (free, local model)
+
+```bash
+sudo pacman -S ollama            # or see ollama.com for other systems
+OLLAMA_CONTEXT_LENGTH=16384 ollama serve &
+ollama pull qwen3:8b
+.venv/bin/python -m datasentinel --once                 # agent is the default fixer
+.venv/bin/python -m datasentinel --once --fixer rules   # rule-based baseline
+```
+
+Any OpenAI-compatible endpoint works: set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. If no model is reachable, the rules fixer is used.
 
 The warehouse is `data/warehouse.duckdb` (schemas `raw`, `staging`, `marts`). Run history and pipeline versions are in `data/state.db`.

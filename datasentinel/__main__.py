@@ -1,4 +1,4 @@
-"""python -m datasentinel [--once] [--interval SECONDS]"""
+"""python -m datasentinel [--once] [--interval SECONDS] [--fixer agent|rules]"""
 import argparse
 import json
 import sys
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import incidents, registry, rules_fixer, runner, store, tools
+from . import agent, incidents, llm, registry, rules_fixer, runner, store, tools
 
 
 def main() -> int:
@@ -17,7 +17,12 @@ def main() -> int:
     parser.add_argument("--data", default="data")
     parser.add_argument("--interval", type=int, default=60, help="seconds between cycles")
     parser.add_argument("--once", action="store_true", help="run one cycle and exit (non-zero if anything failed)")
+    parser.add_argument("--fixer", choices=["agent", "rules"], default="agent", help="who remediates incidents")
     args = parser.parse_args()
+    if args.fixer == "agent" and not llm.available():
+        print(f"no model reachable at {llm.BASE_URL}; using the rules fixer", flush=True)
+        args.fixer = "rules"
+    fixer = agent.fix if args.fixer == "agent" else rules_fixer.fix
 
     data = Path(args.data)
     data.mkdir(exist_ok=True)
@@ -41,8 +46,11 @@ def main() -> int:
                   f" ({len(high)} high criticality: {', '.join(high) or '-'}); {len(report['columns_at_risk'])} columns at risk;"
                   f" owners: {', '.join(report['owners'])}", flush=True)
         incidents.sync(db)
-        for incident_id in tools.remediate(db, con, pipelines, rules_fixer.fix, "rules"):
+        for incident_id in tools.remediate(db, con, pipelines, fixer, args.fixer):
             inc = db.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
+            for step in db.execute("SELECT * FROM agent_steps WHERE incident_id = ? ORDER BY rowid", (incident_id,)):
+                print(f"    [agent {step['step']}] {step['tool'] or '(no tool call)'} {(step['input_json'] or '')[:100]}"
+                      f" -> {(step['output_json'] or '')[:140]}", flush=True)
             confidence = f", confidence {inc['confidence']}" if inc["confidence"] is not None else ""
             print(f"  incident #{inc['id']} {inc['root_pipeline']}: {inc['state']} ({inc['cause']}{confidence}): {inc['explanation']}", flush=True)
         if args.once:
