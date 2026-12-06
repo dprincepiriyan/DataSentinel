@@ -1,5 +1,6 @@
 """python -m datasentinel [--once] [--interval SECONDS]"""
 import argparse
+import json
 import sys
 import time
 from collections import Counter
@@ -33,8 +34,14 @@ def main() -> int:
             if status == "failed":
                 error = db.execute("SELECT error FROM runs WHERE pipeline = ? ORDER BY id DESC LIMIT 1", (pid,)).fetchone()[0]
                 print(f"  failed: {pid}: {error}", flush=True)
+        for row in db.execute("SELECT root_pipeline, impact_json FROM breakers WHERE closed_at IS NULL ORDER BY id"):
+            report = json.loads(row["impact_json"])
+            high = [p["id"] for p in report["pipelines"] if p["criticality"] == "high"]
+            print(f"  breaker open on {row['root_pipeline']}: {len(report['pipelines'])} pipelines paused"
+                  f" ({len(high)} high criticality: {', '.join(high) or '-'}); {len(report['columns_at_risk'])} columns at risk;"
+                  f" owners: {', '.join(report['owners'])}", flush=True)
         if args.once:
-            return 1 if counts["failed"] or counts["skipped"] else 0
+            return 1 if counts["failed"] or counts["paused"] else 0
         time.sleep(args.interval)
 
 

@@ -37,12 +37,12 @@ def test_all_50_pipelines_run_green(env):
     assert db.execute("SELECT count(*) FROM runs WHERE status = 'success' AND rows > 0").fetchone()[0] == 50
 
 
-def test_failed_source_skips_everything_downstream(env):
+def test_failed_source_pauses_everything_downstream(env):
     pipelines = registry.load(env[0] / "pipelines")
     pipelines["raw_fx_rates"]["source"]["url"] += "_gone"
     results = cycle(env, pipelines)
     assert results["raw_fx_rates"] == "failed"
-    assert results["stg_fx_rates"] == results["fct_orders"] == results["revenue_daily_eu"] == "skipped"
+    assert results["stg_fx_rates"] == results["fct_orders"] == results["revenue_daily_eu"] == "paused"
     assert results["raw_orders"] == results["inventory_health"] == results["shipment_sla_na"] == "success"
     error = env[1].execute("SELECT error FROM runs WHERE pipeline = 'raw_fx_rates'").fetchone()[0]
     assert "404" in error
@@ -74,7 +74,9 @@ def test_versions_bump_only_when_yaml_changes(env):
     ("id: a\nsource: {type: warehouse}\ntransform: SELECT 1\n", ValueError),
     ("id: a\nsource: {type: warehouse}\ntarget: no_schema\ntransform: SELECT 1\n", ValueError),
     ("id: a\nsource: {type: warehouse}\ntarget: m.a\n", ValueError),
-    ("id: a\nsource: {type: warehouse}\ntarget: m.a\ntransform: SELECT 1\ndepends_on: [a]\n", CycleError),
+    ("id: a\nsource: {type: warehouse}\ntarget: m.a\ntransform: SELECT * FROM m.a\ndepends_on: [a]\n", CycleError),
+    ("id: a\nsource: {type: warehouse}\ntarget: m.a\ntransform: SELECT * FROM m.b\n", ValueError),  # reads an undeclared table
+    ("id: a\nsource: {type: warehouse}\ntarget: m.a\ntransform: SELEC 1 FROM\n", ValueError),
 ])
 def test_registry_rejects_bad_definitions(tmp_path, yaml_text, error):
     (tmp_path / "a.yaml").write_text(yaml_text)

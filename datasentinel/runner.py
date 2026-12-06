@@ -1,17 +1,18 @@
-"""Runs pipelines: extract -> transform -> check -> load (or quarantine), in dependency order."""
+"""Runs pipelines: extract -> transform -> check -> load (or quarantine), in dependency order, behind circuit breakers."""
 import json
 from pathlib import Path
 
-from . import connectors, detector, registry, store
+from . import connectors, detector, lineage, registry, store
 
 
-def run_pipeline(p: dict, con, db, landing_dir: Path) -> str:
+def run_pipeline(p: dict, con, db, landing_dir: Path) -> tuple[int, str, str | None, list[str] | None]:
+    """Returns (run_id, status, error, affected columns or None for the whole table)."""
     run_id = db.execute(
         "INSERT INTO runs (pipeline, version, status, started_at) VALUES (?, ?, 'running', ?)",
         (p["id"], p["_version"], store.now()),
     ).lastrowid
     db.commit()
-    batch = rows = error = None
+    batch = rows = error = affected = None
     try:
         con.execute("DROP VIEW IF EXISTS source")  # never let a pipeline read the previous pipeline's batch
         if p["source"]["type"] != "warehouse":
@@ -29,6 +30,7 @@ def run_pipeline(p: dict, con, db, landing_dir: Path) -> str:
             con.execute("CREATE SCHEMA IF NOT EXISTS quarantine")
             con.execute(f"CREATE OR REPLACE TABLE quarantine.{p['id']} AS SELECT * FROM _output")
             status, error = "failed", "quarantined: " + " | ".join(map(detector.describe, failed))
+            affected = detector.affected_columns(failed)
         else:
             con.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
             # shortcut: full refresh of the target every run, switch to incremental merges if batches get large
@@ -41,22 +43,49 @@ def run_pipeline(p: dict, con, db, landing_dir: Path) -> str:
         (status, rows, batch and str(batch), store.now(), error, run_id),
     )
     db.commit()
-    return status
+    return run_id, status, error, affected
+
+
+def open_breakers(db) -> dict[str, int]:
+    """{root pipeline: breaker id} for every open circuit breaker."""
+    return {r["root_pipeline"]: r["id"] for r in db.execute("SELECT id, root_pipeline FROM breakers WHERE closed_at IS NULL")}
 
 
 def run_cycle(pipelines: dict, con, db, landing_dir: Path) -> dict[str, str]:
-    """Run every pipeline once. A pipeline whose upstream failed or was skipped is skipped too."""
+    """Run every pipeline once.
+
+    When a pipeline fails it opens a circuit breaker: an impact report is saved and everything downstream is
+    paused (not run, so bad or stale data can't spread) until the root pipeline succeeds again.
+    """
+    breakers = {root: bid for root, bid in open_breakers(db).items() if root in pipelines}
+    paused_by = _paused(pipelines, breakers)
     results = {}
     for pid in registry.order(pipelines):
         p = pipelines[pid]
-        blocked = [d for d in p["depends_on"] if results[d] != "success"]
-        if blocked:
+        if pid in paused_by:
             db.execute(
-                "INSERT INTO runs (pipeline, version, status, started_at, ended_at, error) VALUES (?, ?, 'skipped', ?, ?, ?)",
-                (pid, p["_version"], store.now(), store.now(), f"upstream not ok: {', '.join(blocked)}"),
+                "INSERT INTO runs (pipeline, version, status, started_at, ended_at, error) VALUES (?, ?, 'paused', ?, ?, ?)",
+                (pid, p["_version"], store.now(), store.now(), f"circuit breaker open: upstream {paused_by[pid]} failed"),
             )
             db.commit()
-            results[pid] = "skipped"
-        else:
-            results[pid] = run_pipeline(p, con, db, landing_dir)
+            results[pid] = "paused"
+            continue
+        run_id, results[pid], error, affected = run_pipeline(p, con, db, landing_dir)
+        if results[pid] == "failed" and pid not in breakers:
+            report = lineage.impact(pipelines, con, pid, affected)
+            with db:
+                breakers[pid] = db.execute(
+                    "INSERT INTO breakers (root_pipeline, run_id, reason, impact_json, opened_at) VALUES (?, ?, ?, ?, ?)",
+                    (pid, run_id, error, json.dumps(report), store.now()),
+                ).lastrowid
+            paused_by = _paused(pipelines, breakers)
+        elif results[pid] == "success" and pid in breakers:
+            with db:
+                db.execute("UPDATE breakers SET closed_at = ? WHERE id = ?", (store.now(), breakers.pop(pid)))
+            paused_by = _paused(pipelines, breakers)  # its downstream can run later in this same cycle
     return results
+
+
+def _paused(pipelines: dict, breakers: dict) -> dict[str, str]:
+    """{paused pipeline: the root whose breaker pauses it}."""
+    return {pid: root for root in breakers for pid in lineage.downstream(pipelines, root)}

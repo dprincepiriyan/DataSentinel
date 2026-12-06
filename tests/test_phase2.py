@@ -70,7 +70,7 @@ def test_downstream_only_break_passes_upstream(env):
     mock_sources.broken.add("currency_case")
     results = cycle(env)
     assert results["raw_orders"] == results["stg_orders"] == "success"
-    assert results["fct_orders"] == "failed" and results["revenue_daily_eu"] == "skipped"
+    assert results["fct_orders"] == "failed" and results["revenue_daily_eu"] == "paused"
 
 
 def test_recovers_once_source_is_fixed(env):

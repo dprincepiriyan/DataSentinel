@@ -120,3 +120,17 @@ def check(con, db, p: dict, table: str) -> tuple[dict, list[dict]]:
             mean = con.execute(f"SELECT avg({q}) FROM {table}").fetchone()[0]
             results.append(_drift(db, p["id"], f"mean:{col}", mean, MEAN_BAND))
     return observed, results
+
+
+def affected_columns(failed: list[dict]) -> list[str] | None:
+    """Columns the failed checks point at, or None when the whole table is suspect."""
+    columns = set()
+    for r in failed:
+        if r["check"] == "schema":
+            d = json.loads(r["observed"])
+            columns |= set(d["removed"]) | set(d["type_changed"])
+        elif r["check"].split(":")[0] in ("not_null", "min", "max", "accepted", "mean"):
+            columns.add(r["check"].split(":", 1)[1])
+        else:  # row_count, volume, unique: duplicates or missing rows skew every column
+            return None
+    return sorted(columns)

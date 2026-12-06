@@ -1,4 +1,4 @@
-"""Platform state in SQLite: pipeline versions, runs, schema snapshots and check results."""
+"""Platform state in SQLite: pipeline versions, runs, schema snapshots, check results and circuit breakers."""
 import sqlite3
 from datetime import datetime, timezone
 
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS runs (
     id         INTEGER PRIMARY KEY,
     pipeline   TEXT NOT NULL,
     version    INTEGER NOT NULL,
-    status     TEXT NOT NULL,   -- running | success | failed | skipped
+    status     TEXT NOT NULL,   -- running | success | failed | paused
     rows       INTEGER,
     batch_path TEXT,            -- landed source batch, kept for quarantine and sandbox replays
     started_at TEXT NOT NULL,
@@ -36,6 +36,15 @@ CREATE TABLE IF NOT EXISTS check_results (
     expected   TEXT
 );
 CREATE INDEX IF NOT EXISTS check_results_run ON check_results(run_id);
+CREATE TABLE IF NOT EXISTS breakers (       -- open circuit breaker: everything downstream of root_pipeline is paused
+    id            INTEGER PRIMARY KEY,
+    root_pipeline TEXT NOT NULL,
+    run_id        INTEGER NOT NULL REFERENCES runs(id),
+    reason        TEXT,
+    impact_json   TEXT NOT NULL,
+    opened_at     TEXT NOT NULL,
+    closed_at     TEXT
+);
 """
 
 

@@ -4,6 +4,8 @@ from graphlib import TopologicalSorter
 from pathlib import Path
 
 import yaml
+from sqlglot import exp, parse_one
+from sqlglot.errors import ParseError
 
 from . import store
 
@@ -35,6 +37,14 @@ def load(pipelines_dir) -> dict[str, dict]:
     for p in pipelines.values():
         if unknown := set(p["depends_on"]) - pipelines.keys():
             raise ValueError(f"{p['id']}: unknown depends_on {sorted(unknown)}")
+        # lineage and the circuit breaker trust depends_on, so it must match what the SQL actually reads
+        try:
+            read = {f"{t.db}.{t.name}" for t in parse_one(p["transform"], read="duckdb").find_all(exp.Table) if t.db}
+        except ParseError as e:
+            raise ValueError(f"{p['id']}: transform does not parse: {e}") from None
+        declared = {pipelines[d]["target"] for d in p["depends_on"]}
+        if read != declared:
+            raise ValueError(f"{p['id']}: SQL reads {sorted(read)} but depends_on provides {sorted(declared)}")
     order(pipelines)  # fail fast on cycles
     return pipelines
 

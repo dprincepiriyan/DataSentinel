@@ -8,6 +8,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 
 - **Phase 1 (done):** pipeline registry, connectors, runner, SQLite state, and a demo of 50 pipelines across 5 source systems.
 - **Phase 2 (done):** data contracts, schema drift and quality checks, drift against history, and quarantine of bad output.
+- **Phase 3 (done):** pipeline and column lineage, impact reports, and circuit breakers that pause everything downstream of a failure.
 
 ## Quickstart
 
@@ -31,6 +32,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 curl -X POST localhost:9000/admin/break/rename_field   # payments API renames amount -> total_amount
 .venv/bin/python -m datasentinel --once
 #   failed: raw_payments: quarantined: schema: removed amount; added total_amount DOUBLE
+#   breaker open on raw_payments: 2 pipelines paused (1 high criticality: payment_reconciliation); 3 columns at risk; owners: finance-team
 curl -X POST localhost:9000/admin/reset
 ```
 

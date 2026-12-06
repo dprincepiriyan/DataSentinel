@@ -107,8 +107,11 @@ Checks run on the output, so they cover both a raw batch and a transform's resul
 - Contracts are on the 9 raw sources (the system boundary) and `fct_orders`. Every other pipeline gets the schema, row count and volume checks automatically.
 - Freshness checks are skipped for now because the demo data is fixed in time.
 
-### 3.5 Lineage Graph
-Built from `depends_on` plus `sqlglot` parsing of each transform, down to the column level. It answers "which pipelines, tables and columns sit downstream of `orders.amount`?"
+### 3.5 Lineage Graph, impact report and circuit breaker
+- **Pipeline level** comes from `depends_on`. The registry refuses a pipeline whose SQL reads tables its `depends_on` doesn't provide, because the circuit breaker relies on that list being right.
+- **Column level** comes from `sqlglot`, using the warehouse's current schema. Each output column maps to the source columns it is computed from. Columns used only to filter or join (WHERE, JOIN, GROUP BY) feed every output column, because breaking them changes which rows exist.
+- **Impact report**, built when a pipeline fails: the downstream pipelines (with owner and criticality), the columns at risk, and the teams to notify. If the failure points at specific columns (a removed column, a null spike), only columns derived from them are at risk. Table-level failures (row count, volume, duplicates, a crash) put every column derived from the table at risk. Pipelines whose lineage can't be worked out yet (target never built) are listed as `lineage_unknown`.
+- **Circuit breaker:** a failure opens a breaker on the root pipeline and saves the impact report. Every downstream pipeline is then **paused** (not run, so neither bad nor stale data spreads), across cycles, until the root succeeds again. When the root succeeds, its breaker closes and the downstream pipelines run in the same cycle. The root keeps retrying every cycle. From Phase 6, recovery is coordinated by the deployer instead.
 
 ### 3.6 Incident Orchestrator
 Groups violations from the same root event into one incident (for example, 12 failing pipelines caused by 1 API change) and drives it through the state machine (section 4).
@@ -203,6 +206,7 @@ Each transition is a row in `incident_events`, which gives the audit trail.
 | `runs` | pipeline, version, status, rows, started/ended, error |
 | `schema_snapshots` | pipeline, run_id, schema_json |
 | `check_results` | run_id, check, passed, observed, expected |
+| `breakers` | root_pipeline, run_id, reason, impact_json, opened_at, closed_at |
 | `incidents` | id, state, root_pipeline, cause, confidence |
 | `incident_events` | incident_id, from_state, to_state, detail_json, at |
 | `agent_steps` | incident_id, step, tool, input_json, output_json, reasoning, tokens, at |
@@ -218,7 +222,7 @@ datasentinel/
   connectors.py    # rest_api, duckdb (database); lands batches as files
   runner.py        # extract → check → transform → load, quarantine
   detector.py      # schema drift + quality checks
-  lineage.py       # graph from depends_on + sqlglot
+  lineage.py       # pipeline + column lineage (sqlglot), impact report
   incidents.py     # state machine + orchestration
   agent.py         # tool-use loop, budgets, stop conditions
   tools.py         # tool functions + JSON schemas
