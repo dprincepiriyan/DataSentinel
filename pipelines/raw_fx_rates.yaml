@@ -1,0 +1,7 @@
+id: raw_fx_rates
+source:
+  type: rest_api
+  url: http://localhost:9000/external/fx_rates
+target: raw.fx_rates
+owner: finance-team
+criticality: high

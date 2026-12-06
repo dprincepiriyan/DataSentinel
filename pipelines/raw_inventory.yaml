@@ -1,0 +1,7 @@
+id: raw_inventory
+source:
+  type: rest_api
+  url: http://localhost:9000/wms/inventory
+target: raw.inventory
+owner: ops-team
+criticality: medium

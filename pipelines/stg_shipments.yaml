@@ -1,0 +1,12 @@
+id: stg_shipments
+source:
+  type: warehouse
+depends_on:
+- raw_shipments
+transform: |-
+  SELECT shipment_id, order_id, warehouse, carrier, CAST(shipped_at AS TIMESTAMP) AS shipped_at, CAST(delivered_at AS TIMESTAMP) AS delivered_at
+  FROM raw.shipments
+  QUALIFY row_number() OVER (PARTITION BY shipment_id) = 1
+target: staging.shipments
+owner: ops-team
+criticality: medium

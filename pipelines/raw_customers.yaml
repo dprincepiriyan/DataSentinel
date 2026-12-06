@@ -1,0 +1,8 @@
+id: raw_customers
+source:
+  type: duckdb
+  path: data/crm.duckdb
+  query: SELECT * FROM customers
+target: raw.customers
+owner: crm-team
+criticality: high

@@ -1,0 +1,63 @@
+"""Loads pipeline YAML definitions, validates them and records versions."""
+import re
+from graphlib import TopologicalSorter
+from pathlib import Path
+
+import yaml
+
+from . import store
+
+REQUIRED = {"id", "source", "target"}
+TARGET = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
+
+
+def load(pipelines_dir) -> dict[str, dict]:
+    """Return {pipeline_id: definition}. Raises ValueError on a bad definition, graphlib.CycleError on a cycle."""
+    pipelines = {}
+    for path in sorted(Path(pipelines_dir).glob("*.yaml")):
+        text = path.read_text()
+        p = yaml.safe_load(text)
+        if not isinstance(p, dict):
+            raise ValueError(f"{path.name}: not a mapping")
+        if missing := REQUIRED - p.keys():
+            raise ValueError(f"{path.name}: missing {sorted(missing)}")
+        if p["id"] in pipelines:
+            raise ValueError(f"{path.name}: duplicate id {p['id']}")
+        if not TARGET.match(p["target"]):
+            raise ValueError(f"{path.name}: target must be schema.table, got {p['target']!r}")
+        if p["source"]["type"] == "warehouse" and "transform" not in p:
+            raise ValueError(f"{path.name}: warehouse pipelines need a transform")
+        p.setdefault("transform", "SELECT * FROM source")
+        p.setdefault("depends_on", [])
+        p["_yaml"] = text
+        pipelines[p["id"]] = p
+
+    for p in pipelines.values():
+        if unknown := set(p["depends_on"]) - pipelines.keys():
+            raise ValueError(f"{p['id']}: unknown depends_on {sorted(unknown)}")
+    order(pipelines)  # fail fast on cycles
+    return pipelines
+
+
+def order(pipelines: dict) -> list[str]:
+    """Pipeline ids, upstream before downstream."""
+    return list(TopologicalSorter({pid: p["depends_on"] for pid, p in pipelines.items()}).static_order())
+
+
+def sync_versions(db, pipelines: dict, created_by: str = "registry") -> None:
+    """Record a new active version for every pipeline whose YAML changed; sets p['_version']."""
+    for pid, p in pipelines.items():
+        active = db.execute(
+            "SELECT version, yaml FROM pipeline_versions WHERE pipeline = ? AND active = 1", (pid,)
+        ).fetchone()
+        if active and active["yaml"] == p["_yaml"]:
+            p["_version"] = active["version"]
+            continue
+        latest = db.execute("SELECT MAX(version) FROM pipeline_versions WHERE pipeline = ?", (pid,)).fetchone()[0]
+        p["_version"] = (latest or 0) + 1
+        with db:
+            db.execute("UPDATE pipeline_versions SET active = 0 WHERE pipeline = ?", (pid,))
+            db.execute(
+                "INSERT INTO pipeline_versions (pipeline, version, yaml, created_at, created_by) VALUES (?, ?, ?, ?, ?)",
+                (pid, p["_version"], p["_yaml"], store.now(), created_by),
+            )

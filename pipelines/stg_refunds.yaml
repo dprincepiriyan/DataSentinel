@@ -1,0 +1,12 @@
+id: stg_refunds
+source:
+  type: warehouse
+depends_on:
+- raw_refunds
+transform: |-
+  SELECT refund_id, payment_id, CAST(amount AS DOUBLE) AS amount, CAST(created_at AS TIMESTAMP) AS created_at
+  FROM raw.refunds
+  QUALIFY row_number() OVER (PARTITION BY refund_id) = 1
+target: staging.refunds
+owner: finance-team
+criticality: medium

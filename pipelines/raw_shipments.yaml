@@ -1,0 +1,7 @@
+id: raw_shipments
+source:
+  type: rest_api
+  url: http://localhost:9000/wms/shipments
+target: raw.shipments
+owner: ops-team
+criticality: medium

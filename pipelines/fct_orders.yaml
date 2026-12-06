@@ -1,0 +1,20 @@
+id: fct_orders
+source:
+  type: warehouse
+depends_on:
+- stg_orders
+- stg_order_items
+- stg_customers
+- stg_fx_rates
+transform: |-
+  SELECT o.order_id, o.customer_id, c.region, o.status, o.currency, o.created_at,
+         sum(i.quantity * i.unit_price) AS amount_local,
+         sum(i.quantity * i.unit_price) * any_value(fx.rate_to_usd) AS amount_usd
+  FROM staging.orders o
+  JOIN staging.order_items i USING (order_id)
+  JOIN staging.customers c USING (customer_id)
+  JOIN staging.fx_rates fx USING (currency)
+  GROUP BY ALL
+target: marts.fct_orders
+owner: analytics-team
+criticality: high

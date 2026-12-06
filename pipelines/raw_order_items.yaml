@@ -1,0 +1,7 @@
+id: raw_order_items
+source:
+  type: rest_api
+  url: http://localhost:9000/ecommerce/order_items
+target: raw.order_items
+owner: commerce-team
+criticality: high

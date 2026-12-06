@@ -1,0 +1,15 @@
+id: customer_360
+source:
+  type: warehouse
+depends_on:
+- stg_customers
+- fct_orders
+transform: |-
+  SELECT c.customer_id, c.region, c.tier, count(o.order_id) AS orders,
+         coalesce(sum(o.amount_usd), 0) AS lifetime_usd, max(o.created_at) AS last_order_at
+  FROM staging.customers c
+  LEFT JOIN marts.fct_orders o ON o.customer_id = c.customer_id AND o.status <> 'cancelled'
+  GROUP BY ALL
+target: marts.customer_360
+owner: analytics-team
+criticality: medium

@@ -1,0 +1,18 @@
+id: product_sales
+source:
+  type: warehouse
+depends_on:
+- stg_order_items
+- stg_products
+- fct_orders
+transform: |-
+  SELECT p.product_id, p.category, sum(i.quantity) AS units,
+         round(sum(i.quantity * i.unit_price * o.amount_usd / o.amount_local), 2) AS revenue_usd
+  FROM staging.order_items i
+  JOIN staging.products p USING (product_id)
+  JOIN marts.fct_orders o USING (order_id)
+  WHERE o.status <> 'cancelled'
+  GROUP BY ALL
+target: marts.product_sales
+owner: analytics-team
+criticality: medium

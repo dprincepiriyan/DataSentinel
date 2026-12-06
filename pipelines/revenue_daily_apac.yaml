@@ -1,0 +1,13 @@
+id: revenue_daily_apac
+source:
+  type: warehouse
+depends_on:
+- fct_orders
+transform: |-
+  SELECT CAST(created_at AS DATE) AS day, count(*) AS orders, round(sum(amount_usd), 2) AS revenue_usd
+  FROM marts.fct_orders
+  WHERE status <> 'cancelled' AND region = 'apac'
+  GROUP BY 1
+target: marts.revenue_daily_apac
+owner: analytics-team
+criticality: low

@@ -1,0 +1,11 @@
+id: stg_inventory
+source:
+  type: warehouse
+depends_on:
+- raw_inventory
+transform: |-
+  SELECT product_id, warehouse, CAST(on_hand AS INTEGER) AS on_hand, CAST(reorder_point AS INTEGER) AS reorder_point
+  FROM raw.inventory
+target: staging.inventory
+owner: ops-team
+criticality: medium

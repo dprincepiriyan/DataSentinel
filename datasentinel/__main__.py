@@ -1,0 +1,41 @@
+"""python -m datasentinel [--once] [--interval SECONDS]"""
+import argparse
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import duckdb
+
+from . import registry, runner, store
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="datasentinel")
+    parser.add_argument("--pipelines", default="pipelines")
+    parser.add_argument("--data", default="data")
+    parser.add_argument("--interval", type=int, default=60, help="seconds between cycles")
+    parser.add_argument("--once", action="store_true", help="run one cycle and exit (non-zero if anything failed)")
+    args = parser.parse_args()
+
+    data = Path(args.data)
+    data.mkdir(exist_ok=True)
+    db = store.connect(data / "state.db")
+    con = duckdb.connect(str(data / "warehouse.duckdb"))
+    # shortcut: every pipeline runs each cycle, add per-pipeline schedules if sources need different cadences
+    while True:
+        pipelines = registry.load(args.pipelines)  # reload so edits and deploys are picked up
+        registry.sync_versions(db, pipelines)
+        results = runner.run_cycle(pipelines, con, db, data / "landing")
+        counts = Counter(results.values())
+        print(f"{store.now()} cycle: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())), flush=True)
+        for pid, status in results.items():
+            if status == "failed":
+                print(f"  failed: {pid}", flush=True)
+        if args.once:
+            return 1 if counts["failed"] or counts["skipped"] else 0
+        time.sleep(args.interval)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

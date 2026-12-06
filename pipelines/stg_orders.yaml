@@ -1,0 +1,12 @@
+id: stg_orders
+source:
+  type: warehouse
+depends_on:
+- raw_orders
+transform: |-
+  SELECT order_id, customer_id, status, currency, CAST(created_at AS TIMESTAMP) AS created_at
+  FROM raw.orders
+  QUALIFY row_number() OVER (PARTITION BY order_id) = 1
+target: staging.orders
+owner: commerce-team
+criticality: high

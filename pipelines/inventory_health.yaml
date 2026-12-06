@@ -1,0 +1,13 @@
+id: inventory_health
+source:
+  type: warehouse
+depends_on:
+- stg_inventory
+- stg_products
+transform: |-
+  SELECT i.product_id, p.category, i.warehouse, i.on_hand, i.reorder_point, i.on_hand < i.reorder_point AS needs_reorder
+  FROM staging.inventory i
+  JOIN staging.products p USING (product_id)
+target: marts.inventory_health
+owner: ops-team
+criticality: medium

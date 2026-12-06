@@ -1,0 +1,7 @@
+id: raw_refunds
+source:
+  type: rest_api
+  url: http://localhost:9000/payments/refunds
+target: raw.refunds
+owner: finance-team
+criticality: medium

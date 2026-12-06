@@ -1,0 +1,22 @@
+id: payment_reconciliation
+source:
+  type: warehouse
+depends_on:
+- fct_orders
+- stg_payments
+- stg_refunds
+transform: |-
+  WITH paid AS (
+      SELECT order_id, sum(amount) AS paid FROM staging.payments WHERE status = 'captured' GROUP BY 1
+  ), refunded AS (
+      SELECT p.order_id, sum(r.amount) AS refunded FROM staging.refunds r JOIN staging.payments p USING (payment_id) GROUP BY 1
+  )
+  SELECT o.order_id, o.amount_local, coalesce(paid.paid, 0) AS paid, coalesce(refunded.refunded, 0) AS refunded,
+         abs(o.amount_local - coalesce(paid.paid, 0)) > 0.01 AS mismatch
+  FROM marts.fct_orders o
+  LEFT JOIN paid USING (order_id)
+  LEFT JOIN refunded USING (order_id)
+  WHERE o.status <> 'cancelled'
+target: marts.payment_reconciliation
+owner: finance-team
+criticality: high

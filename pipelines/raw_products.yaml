@@ -1,0 +1,7 @@
+id: raw_products
+source:
+  type: rest_api
+  url: http://localhost:9000/ecommerce/products
+target: raw.products
+owner: commerce-team
+criticality: medium

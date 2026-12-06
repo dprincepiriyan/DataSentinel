@@ -1,0 +1,15 @@
+id: shipment_sla
+source:
+  type: warehouse
+depends_on:
+- stg_shipments
+transform: |-
+  SELECT warehouse, carrier, count(*) AS shipments,
+         round(avg(date_diff('hour', shipped_at, delivered_at)), 1) AS avg_delivery_hours,
+         round(avg(CASE WHEN date_diff('hour', shipped_at, delivered_at) <= 120 THEN 1.0 ELSE 0.0 END), 3) AS on_time_rate
+  FROM staging.shipments
+  WHERE delivered_at IS NOT NULL
+  GROUP BY ALL
+target: marts.shipment_sla
+owner: ops-team
+criticality: medium

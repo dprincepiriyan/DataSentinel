@@ -1,0 +1,12 @@
+id: stg_payments
+source:
+  type: warehouse
+depends_on:
+- raw_payments
+transform: |-
+  SELECT payment_id, order_id, CAST(amount AS DOUBLE) AS amount, currency, method, status, CAST(paid_at AS TIMESTAMP) AS paid_at
+  FROM raw.payments
+  QUALIFY row_number() OVER (PARTITION BY payment_id) = 1
+target: staging.payments
+owner: finance-team
+criticality: high

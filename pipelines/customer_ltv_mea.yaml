@@ -1,0 +1,13 @@
+id: customer_ltv_mea
+source:
+  type: warehouse
+depends_on:
+- customer_360
+transform: |-
+  SELECT tier, count(*) AS customers, round(avg(lifetime_usd), 2) AS avg_lifetime_usd
+  FROM marts.customer_360
+  WHERE region = 'mea'
+  GROUP BY 1
+target: marts.customer_ltv_mea
+owner: analytics-team
+criticality: low

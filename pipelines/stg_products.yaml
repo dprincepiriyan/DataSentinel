@@ -1,0 +1,11 @@
+id: stg_products
+source:
+  type: warehouse
+depends_on:
+- raw_products
+transform: |-
+  SELECT product_id, name, category, CAST(unit_price_usd AS DOUBLE) AS unit_price_usd
+  FROM raw.products
+target: staging.products
+owner: commerce-team
+criticality: medium

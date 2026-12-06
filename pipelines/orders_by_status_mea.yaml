@@ -1,0 +1,13 @@
+id: orders_by_status_mea
+source:
+  type: warehouse
+depends_on:
+- fct_orders
+transform: |-
+  SELECT status, count(*) AS orders, round(sum(amount_usd), 2) AS amount_usd
+  FROM marts.fct_orders
+  WHERE region = 'mea'
+  GROUP BY 1
+target: marts.orders_by_status_mea
+owner: analytics-team
+criticality: low

@@ -1,0 +1,17 @@
+id: top_products_eu
+source:
+  type: warehouse
+depends_on:
+- stg_order_items
+- fct_orders
+transform: |-
+  SELECT i.product_id, round(sum(i.quantity * i.unit_price * o.amount_usd / o.amount_local), 2) AS revenue_usd
+  FROM staging.order_items i
+  JOIN marts.fct_orders o USING (order_id)
+  WHERE o.status <> 'cancelled' AND o.region = 'eu'
+  GROUP BY 1
+  ORDER BY revenue_usd DESC
+  LIMIT 10
+target: marts.top_products_eu
+owner: analytics-team
+criticality: low

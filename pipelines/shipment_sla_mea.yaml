@@ -1,0 +1,14 @@
+id: shipment_sla_mea
+source:
+  type: warehouse
+depends_on:
+- stg_shipments
+transform: |-
+  SELECT carrier, count(*) AS shipments,
+         round(avg(date_diff('hour', shipped_at, delivered_at)), 1) AS avg_delivery_hours
+  FROM staging.shipments
+  WHERE delivered_at IS NOT NULL AND warehouse = 'WH-MEA'
+  GROUP BY 1
+target: marts.shipment_sla_mea
+owner: analytics-team
+criticality: low

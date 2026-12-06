@@ -1,0 +1,11 @@
+id: stg_order_items
+source:
+  type: warehouse
+depends_on:
+- raw_order_items
+transform: |-
+  SELECT order_id, product_id, CAST(quantity AS INTEGER) AS quantity, CAST(unit_price AS DOUBLE) AS unit_price
+  FROM raw.order_items
+target: staging.order_items
+owner: commerce-team
+criticality: high

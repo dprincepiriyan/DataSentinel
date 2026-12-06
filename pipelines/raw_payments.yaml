@@ -1,0 +1,7 @@
+id: raw_payments
+source:
+  type: rest_api
+  url: http://localhost:9000/payments/payments
+target: raw.payments
+owner: finance-team
+criticality: high

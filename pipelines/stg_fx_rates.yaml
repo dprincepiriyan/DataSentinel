@@ -1,0 +1,11 @@
+id: stg_fx_rates
+source:
+  type: warehouse
+depends_on:
+- raw_fx_rates
+transform: |-
+  SELECT currency, CAST(rate_to_usd AS DOUBLE) AS rate_to_usd, CAST(as_of AS DATE) AS as_of
+  FROM raw.fx_rates
+target: staging.fx_rates
+owner: finance-team
+criticality: high
