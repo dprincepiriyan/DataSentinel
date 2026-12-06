@@ -5,3 +5,17 @@ source:
 target: raw.products
 owner: commerce-team
 criticality: medium
+contract:
+  columns:
+    product_id:
+      type: VARCHAR
+      not_null: true
+      unique: true
+    name:
+      type: VARCHAR
+    category:
+      type: VARCHAR
+    unit_price_usd:
+      type: DOUBLE
+      not_null: true
+      min: 0

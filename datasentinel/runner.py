@@ -1,7 +1,8 @@
-"""Runs pipelines: extract -> transform -> load, in dependency order."""
+"""Runs pipelines: extract -> transform -> check -> load (or quarantine), in dependency order."""
+import json
 from pathlib import Path
 
-from . import connectors, registry, store
+from . import connectors, detector, registry, store
 
 
 def run_pipeline(p: dict, con, db, landing_dir: Path) -> str:
@@ -16,11 +17,23 @@ def run_pipeline(p: dict, con, db, landing_dir: Path) -> str:
         if p["source"]["type"] != "warehouse":
             batch = connectors.extract(p["source"], landing_dir / p["id"] / str(run_id))
             con.execute(f"CREATE TEMP VIEW source AS SELECT * FROM {connectors.sql_str(batch)}")
-        con.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
-        # shortcut: full refresh of the target every run, switch to incremental merges if batches get large
-        con.execute(f"CREATE OR REPLACE TABLE {p['target']} AS {p['transform']}")  # atomic: old table survives a failure
-        rows = con.execute(f"SELECT count(*) FROM {p['target']}").fetchone()[0]
-        status = "success"
+        con.execute(f"CREATE OR REPLACE TEMP TABLE _output AS {p['transform']}")
+        observed, results = detector.check(con, db, p, "_output")
+        db.execute("INSERT INTO schema_snapshots (run_id, pipeline, schema_json) VALUES (?, ?, ?)",
+                   (run_id, p["id"], json.dumps(observed)))
+        db.executemany("INSERT INTO check_results (run_id, check_name, passed, observed, expected) VALUES (?, ?, ?, ?, ?)",
+                       [(run_id, r["check"], r["passed"], r["observed"], r["expected"]) for r in results])
+        rows = con.execute("SELECT count(*) FROM _output").fetchone()[0]
+        if failed := [r for r in results if not r["passed"]]:
+            # bad output never reaches the target; keep it where people (and later the agent) can inspect it
+            con.execute("CREATE SCHEMA IF NOT EXISTS quarantine")
+            con.execute(f"CREATE OR REPLACE TABLE quarantine.{p['id']} AS SELECT * FROM _output")
+            status, error = "failed", "quarantined: " + " | ".join(map(detector.describe, failed))
+        else:
+            con.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
+            # shortcut: full refresh of the target every run, switch to incremental merges if batches get large
+            con.execute(f"CREATE OR REPLACE TABLE {p['target']} AS SELECT * FROM _output")
+            status = "success"
     except Exception as e:
         status, error = "failed", f"{type(e).__name__}: {e}"
     db.execute(

@@ -5,3 +5,35 @@ source:
 target: raw.payments
 owner: finance-team
 criticality: high
+contract:
+  columns:
+    payment_id:
+      type: VARCHAR
+      not_null: true
+      unique: true
+    order_id:
+      type: VARCHAR
+      not_null: true
+    amount:
+      type: DOUBLE
+      not_null: true
+      min: 0
+    currency:
+      type: VARCHAR
+      not_null: true
+    method:
+      type: VARCHAR
+      not_null: true
+      accepted:
+      - card
+      - wallet
+      - bank_transfer
+    status:
+      type: VARCHAR
+      not_null: true
+      accepted:
+      - captured
+      - failed
+    paid_at:
+      type: TIMESTAMP
+      not_null: true

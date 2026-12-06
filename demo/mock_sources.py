@@ -1,7 +1,9 @@
 """Fake enterprise sources: e-commerce, payments, external FX API and WMS over HTTP, plus a CRM database file.
 
 Run the APIs with:  uvicorn demo.mock_sources:app --port 9000
-Data is seeded, so every call returns the same records.
+Data is seeded, so every call returns the same records until a break is switched on:
+    curl -X POST localhost:9000/admin/break/rename_field     (see BREAKS)
+    curl -X POST localhost:9000/admin/reset
 """
 import json
 import tempfile
@@ -85,6 +87,25 @@ def dataset() -> dict[str, list[dict]]:
             "refunds": refunds, "fx_rates": fx_rates, "inventory": inventory, "shipments": shipments}
 
 
+def _drop(record: dict, key: str) -> dict:
+    return {k: v for k, v in record.items() if k != key}
+
+
+BREAKS = {  # name: (resource, records -> broken records); each mimics a real upstream incident
+    "rename_field": ("payments", lambda rs: [{**_drop(r, "amount"), "total_amount": r["amount"]} for r in rs]),
+    "nest_fields": ("orders", lambda rs: [{"order": {"id": r["order_id"], "customer_id": r["customer_id"], "status": r["status"],
+                                                     "currency": r["currency"]}, "created_at": r["created_at"]} for r in rs]),
+    "type_change": ("orders", lambda rs: [{**r, "created_at": int(datetime.fromisoformat(r["created_at"]).timestamp())} for r in rs]),
+    "cents": ("payments", lambda rs: [{**r, "amount": round(r["amount"] * 100, 2)} for r in rs]),
+    "drop_column": ("order_items", lambda rs: [_drop(r, "unit_price") for r in rs]),
+    "empty": ("shipments", lambda rs: []),
+    "duplicates": ("orders", lambda rs: rs + rs[:150]),
+    "null_spike": ("orders", lambda rs: [{**r, "customer_id": None} if i % 5 == 0 else r for i, r in enumerate(rs)]),
+    "volume_drop": ("orders", lambda rs: rs[: len(rs) // 5]),
+    "currency_case": ("orders", lambda rs: [{**r, "currency": r["currency"].lower()} for r in rs]),  # only shows up downstream
+}
+broken: set[str] = set()
+
 app = FastAPI(title="DataSentinel mock sources")
 
 
@@ -92,7 +113,26 @@ app = FastAPI(title="DataSentinel mock sources")
 def get_resource(system: str, resource: str) -> list[dict]:
     if resource not in ROUTES.get(system, []):
         raise HTTPException(404, f"no resource {system}/{resource}")
-    return dataset()[resource]
+    records = dataset()[resource]
+    for name in sorted(broken):
+        target, apply = BREAKS[name]
+        if target == resource:
+            records = apply(records)
+    return records
+
+
+@app.post("/admin/break/{name}")
+def break_source(name: str) -> list[str]:
+    if name not in BREAKS:
+        raise HTTPException(404, f"unknown break {name}, choose from {sorted(BREAKS)}")
+    broken.add(name)
+    return sorted(broken)
+
+
+@app.post("/admin/reset")
+def reset() -> list[str]:
+    broken.clear()
+    return []
 
 
 def build_crm(path: Path) -> None:

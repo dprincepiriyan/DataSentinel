@@ -5,3 +5,22 @@ source:
 target: raw.shipments
 owner: ops-team
 criticality: medium
+contract:
+  columns:
+    shipment_id:
+      type: VARCHAR
+      not_null: true
+      unique: true
+    order_id:
+      type: VARCHAR
+      not_null: true
+    warehouse:
+      type: VARCHAR
+      not_null: true
+    carrier:
+      type: VARCHAR
+    shipped_at:
+      type: TIMESTAMP
+      not_null: true
+    delivered_at:
+      type: TIMESTAMP

@@ -6,7 +6,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 
 ## Status
 
-Phase 1 is done: the pipeline registry, connectors, runner, SQLite state, and a demo of 50 pipelines across 5 source systems.
+- **Phase 1 (done):** pipeline registry, connectors, runner, SQLite state, and a demo of 50 pipelines across 5 source systems.
+- **Phase 2 (done):** data contracts, schema drift and quality checks, drift against history, and quarantine of bad output.
 
 ## Quickstart
 
@@ -23,5 +24,16 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 .venv/bin/pytest                           # tests
 ```
+
+### Break a source
+
+```bash
+curl -X POST localhost:9000/admin/break/rename_field   # payments API renames amount -> total_amount
+.venv/bin/python -m datasentinel --once
+#   failed: raw_payments: quarantined: schema: removed amount; added total_amount DOUBLE
+curl -X POST localhost:9000/admin/reset
+```
+
+Other breaks: `nest_fields`, `type_change`, `drop_column`, `cents`, `empty`, `duplicates`, `null_spike`, `volume_drop`, `currency_case` (only visible downstream, in `fct_orders`). Quarantined output is in the `quarantine` schema.
 
 The warehouse is `data/warehouse.duckdb` (schemas `raw`, `staging`, `marts`). Run history and pipeline versions are in `data/state.db`.

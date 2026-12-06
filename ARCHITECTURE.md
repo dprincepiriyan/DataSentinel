@@ -73,12 +73,13 @@ Each pipeline is a YAML file:
 ```yaml
 id: orders_enriched
 source: { type: rest_api, url: http://localhost:9000/orders }
-contract:                       # expected schema + quality rules
+contract:                       # expected schema (DuckDB types) + quality rules
   columns:
-    order_id:    { type: string, unique: true, not_null: true }
-    customer_id: { type: string, not_null: true }
-    amount:      { type: double, min: 0 }
-    created_at:  { type: timestamp, max_age: 2h }
+    order_id:    { type: VARCHAR, unique: true, not_null: true }
+    customer_id: { type: VARCHAR, not_null: true }
+    status:      { type: VARCHAR, accepted: [placed, shipped, delivered, cancelled] }
+    amount:      { type: DOUBLE, min: 0 }
+    created_at:  { type: TIMESTAMP, not_null: true }
   row_count: { min: 1 }
 transform: |                    # SQL inline; raw pipelines default to SELECT * FROM source
   SELECT ... FROM staging.orders ...
@@ -95,12 +96,16 @@ Each extract lands one batch as a file under `data/landing/<pipeline>/<run_id>` 
 `rest_api` covers the e-commerce, payments, external and WMS APIs. `duckdb` stands in for the customer database; Postgres would attach the same way.
 
 ### 3.3 Runner
-For each scheduled pipeline: **extract → snapshot schema → run checks → transform → load**.
-If checks fail, the batch goes to `quarantine.<pipeline>` instead of the target, and the run is marked failed.
+For each pipeline: **extract → transform into a temp table → snapshot schema + run checks → load**.
+Checks run on the output, so they cover both a raw batch and a transform's result. If any check fails, the output goes to `quarantine.<pipeline>` instead of the target, the run is marked failed with a readable reason, and everything downstream is skipped. The target keeps its last good data.
 
 ### 3.4 Detector
-- **Schema drift:** compares the inferred schema of each batch with the contract and the last good snapshot. Reports added, removed, renamed (guessed) columns, type changes, and nesting changes (for JSON APIs).
-- **Data quality:** nulls, uniqueness, ranges, accepted values, row count, freshness, and distribution drift (mean, null rate and distinct count against the last 7 good runs).
+- **Schema drift:** compares the output schema with the contract or, for pipelines without one, with the last good run's schema. Nested JSON is flattened (`order.id`), so a restructure shows as removed and added fields. Removed or retyped columns fail; added columns are recorded but allowed. Pairing removed and added fields into likely renames is left to the agent.
+- **Data quality** (from the contract): `not_null`, `unique`, `min`, `max`, `accepted` values, `row_count`.
+- **Drift against history** (automatic): row count must stay within 0.5–2× and each numeric contract column's mean within ⅓–3× of the median of the last 7 good runs. This catches silent problems such as amounts suddenly in cents.
+- Every run stores its schema snapshot and all check results, which later become the agent's evidence.
+- Contracts are on the 9 raw sources (the system boundary) and `fct_orders`. Every other pipeline gets the schema, row count and volume checks automatically.
+- Freshness checks are skipped for now because the demo data is fixed in time.
 
 ### 3.5 Lineage Graph
 Built from `depends_on` plus `sqlglot` parsing of each transform, down to the column level. It answers "which pipelines, tables and columns sit downstream of `orders.amount`?"

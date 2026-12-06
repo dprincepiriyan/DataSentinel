@@ -5,3 +5,16 @@ source:
 target: raw.fx_rates
 owner: finance-team
 criticality: high
+contract:
+  columns:
+    currency:
+      type: VARCHAR
+      not_null: true
+      unique: true
+    rate_to_usd:
+      type: DOUBLE
+      not_null: true
+      min: 1.0e-06
+    as_of:
+      type: DATE
+      not_null: true

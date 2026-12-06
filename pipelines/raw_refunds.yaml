@@ -5,3 +5,19 @@ source:
 target: raw.refunds
 owner: finance-team
 criticality: medium
+contract:
+  columns:
+    refund_id:
+      type: VARCHAR
+      not_null: true
+      unique: true
+    payment_id:
+      type: VARCHAR
+      not_null: true
+    amount:
+      type: DOUBLE
+      not_null: true
+      min: 0
+    created_at:
+      type: TIMESTAMP
+      not_null: true

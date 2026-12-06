@@ -31,7 +31,8 @@ def main() -> int:
         print(f"{store.now()} cycle: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())), flush=True)
         for pid, status in results.items():
             if status == "failed":
-                print(f"  failed: {pid}", flush=True)
+                error = db.execute("SELECT error FROM runs WHERE pipeline = ? ORDER BY id DESC LIMIT 1", (pid,)).fetchone()[0]
+                print(f"  failed: {pid}: {error}", flush=True)
         if args.once:
             return 1 if counts["failed"] or counts["skipped"] else 0
         time.sleep(args.interval)

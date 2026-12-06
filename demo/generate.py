@@ -23,6 +23,30 @@ RAW = {  # name: (system, owner, criticality)
     "shipments": ("wms", "ops-team", "medium"),
 }
 
+KEY = {"type": "VARCHAR", "not_null": True, "unique": True}
+REF = {"type": "VARCHAR", "not_null": True}
+TEXT = {"type": "VARCHAR"}
+MONEY = {"type": "DOUBLE", "not_null": True, "min": 0}
+TS = {"type": "TIMESTAMP", "not_null": True}
+CONTRACTS = {  # pipeline id: expected columns (DuckDB types) and rules; checked on every batch before it is loaded
+    "raw_customers": {"customer_id": KEY, "name": TEXT, "email": REF, "region": {**REF, "accepted": list(REGIONS)},
+                      "tier": {**REF, "accepted": ["bronze", "silver", "gold"]}, "signup_date": {"type": "DATE", "not_null": True}},
+    "raw_orders": {"order_id": KEY, "customer_id": REF, "status": {**REF, "accepted": ["placed", "shipped", "delivered", "cancelled"]},
+                   "currency": REF, "created_at": TS},
+    "raw_order_items": {"order_id": REF, "product_id": REF, "quantity": {"type": "BIGINT", "not_null": True, "min": 1}, "unit_price": MONEY},
+    "raw_products": {"product_id": KEY, "name": TEXT, "category": TEXT, "unit_price_usd": MONEY},
+    "raw_payments": {"payment_id": KEY, "order_id": REF, "amount": MONEY, "currency": REF,
+                     "method": {**REF, "accepted": ["card", "wallet", "bank_transfer"]},
+                     "status": {**REF, "accepted": ["captured", "failed"]}, "paid_at": TS},
+    "raw_refunds": {"refund_id": KEY, "payment_id": REF, "amount": MONEY, "created_at": TS},
+    "raw_fx_rates": {"currency": KEY, "rate_to_usd": {**MONEY, "min": 0.000001}, "as_of": {"type": "DATE", "not_null": True}},
+    "raw_inventory": {"product_id": REF, "warehouse": REF, "on_hand": {"type": "BIGINT", "not_null": True, "min": 0},
+                      "reorder_point": {"type": "BIGINT", "not_null": True, "min": 0}},
+    "raw_shipments": {"shipment_id": KEY, "order_id": REF, "warehouse": REF, "carrier": TEXT, "shipped_at": TS,
+                      "delivered_at": {"type": "TIMESTAMP"}},
+    "fct_orders": {"order_id": KEY, "customer_id": REF, "region": REF, "amount_local": MONEY, "amount_usd": MONEY},
+}
+
 STAGING = {  # name: select list; every staging model dedupes or casts its raw table
     "customers": "customer_id, name, lower(email) AS email, region, tier, CAST(signup_date AS DATE) AS signup_date",
     "orders": "order_id, customer_id, status, currency, CAST(created_at AS TIMESTAMP) AS created_at",
@@ -146,14 +170,22 @@ def pipelines(crm_path: Path, api_base: str) -> list[dict]:
             out.append({"id": f"{name}_{region}", "source": {"type": "warehouse"}, "depends_on": deps,
                         "transform": sql.strip().format(region=region, warehouse=f"WH-{region.upper()}"),
                         "target": f"marts.{name}_{region}", "owner": "analytics-team", "criticality": "low"})
+    for p in out:
+        if p["id"] in CONTRACTS:
+            p["contract"] = {"columns": CONTRACTS[p["id"]]}
     return out
+
+
+class Dumper(yaml.SafeDumper):
+    def ignore_aliases(self, data):  # write shared contract specs out in full, not as &id001 anchors
+        return True
 
 
 def _str(dumper, s):  # multi-line SQL as readable YAML blocks
     return dumper.represent_scalar("tag:yaml.org,2002:str", s, style="|" if "\n" in s else None)
 
 
-yaml.add_representer(str, _str, Dumper=yaml.SafeDumper)
+Dumper.add_representer(str, _str)
 
 
 def generate(pipelines_dir: Path, crm_path: Path, api_base: str) -> int:
@@ -161,7 +193,7 @@ def generate(pipelines_dir: Path, crm_path: Path, api_base: str) -> int:
     build_crm(crm_path)
     defs = pipelines(crm_path, api_base)
     for p in defs:
-        (pipelines_dir / f"{p['id']}.yaml").write_text(yaml.safe_dump(p, sort_keys=False))
+        (pipelines_dir / f"{p['id']}.yaml").write_text(yaml.dump(p, Dumper=Dumper, sort_keys=False))
     return len(defs)
 
 

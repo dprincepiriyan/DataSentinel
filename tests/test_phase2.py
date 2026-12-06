@@ -1,0 +1,99 @@
+import json
+
+import duckdb
+import pytest
+
+from datasentinel import detector, registry
+from demo import mock_sources
+from tests.test_phase1 import cycle, env  # noqa: F401  (env is a fixture)
+
+
+@pytest.fixture(autouse=True)
+def reset_breaks():
+    mock_sources.broken.clear()
+    yield
+    mock_sources.broken.clear()
+
+
+def failed_checks(db, pipeline):
+    return {r[0] for r in db.execute(
+        """SELECT c.check_name FROM check_results c
+           WHERE c.run_id = (SELECT max(id) FROM runs WHERE pipeline = ?) AND NOT c.passed""", (pipeline,))}
+
+
+def test_repeated_good_cycles_stay_green(env):
+    for _ in range(3):
+        assert set(cycle(env).values()) == {"success"}
+
+
+@pytest.mark.parametrize("break_name, pipeline, check", [
+    ("rename_field", "raw_payments", "schema"),
+    ("nest_fields", "raw_orders", "schema"),
+    ("type_change", "raw_orders", "schema"),
+    ("drop_column", "raw_order_items", "schema"),
+    ("cents", "raw_payments", "mean:amount"),
+    ("empty", "raw_shipments", "row_count"),
+    ("duplicates", "raw_orders", "unique:order_id"),
+    ("null_spike", "raw_orders", "not_null:customer_id"),
+    ("volume_drop", "raw_orders", "volume"),
+    ("currency_case", "fct_orders", "row_count"),
+])
+def test_break_is_detected_and_quarantined(env, break_name, pipeline, check):
+    _, db, con = env
+    cycle(env)
+    target = registry.load(env[0] / "pipelines")[pipeline]["target"]
+    good_rows = con.execute(f"SELECT count(*) FROM {target}").fetchone()[0]
+
+    mock_sources.broken.add(break_name)
+    results = cycle(env)
+
+    assert results[pipeline] == "failed"
+    assert check in failed_checks(db, pipeline)
+    error = db.execute("SELECT error FROM runs WHERE pipeline = ? ORDER BY id DESC LIMIT 1", (pipeline,)).fetchone()[0]
+    assert error.startswith("quarantined:")
+    assert con.execute(f"SELECT count(*) FROM {target}").fetchone()[0] == good_rows  # target untouched
+    con.execute(f"SELECT * FROM quarantine.{pipeline}")  # bad output kept for inspection
+
+
+def test_schema_diff_is_readable_for_an_api_restructure(env):
+    _, db, _ = env
+    cycle(env)
+    mock_sources.broken.add("nest_fields")
+    cycle(env)
+    error = db.execute("SELECT error FROM runs WHERE pipeline = 'raw_orders' ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert "removed currency, customer_id, order_id, status" in error
+    assert "order.id VARCHAR" in error and "order.customer_id VARCHAR" in error
+
+
+def test_downstream_only_break_passes_upstream(env):
+    cycle(env)
+    mock_sources.broken.add("currency_case")
+    results = cycle(env)
+    assert results["raw_orders"] == results["stg_orders"] == "success"
+    assert results["fct_orders"] == "failed" and results["revenue_daily_eu"] == "skipped"
+
+
+def test_recovers_once_source_is_fixed(env):
+    cycle(env)
+    mock_sources.broken.add("rename_field")
+    assert cycle(env)["raw_payments"] == "failed"
+    mock_sources.broken.clear()
+    assert set(cycle(env).values()) == {"success"}
+
+
+def test_schema_flattens_structs_and_quotes_hostile_names():
+    con = duckdb.connect()
+    con.execute("""CREATE TABLE t AS SELECT {'id': 'a', 'customer': {'id': 1}} AS "order", 2 AS "x""; DROP TABLE t; --" """)
+    assert detector.schema(con, "t") == {"order.id": "VARCHAR", "order.customer.id": "INTEGER", 'x"; DROP TABLE t; --': "INTEGER"}
+    diff = detector.diff_schema({"order_id": "VARCHAR", "n": "INTEGER"}, {"order.id": "VARCHAR", "n": "BIGINT"})
+    assert diff == {"removed": ["order_id"], "added": {"order.id": "VARCHAR"}, "type_changed": {"n": ["INTEGER", "BIGINT"]}}
+
+
+def test_pipeline_without_contract_uses_last_good_schema(env):
+    cycle(env)
+    pipelines = registry.load(env[0] / "pipelines")
+    pipelines["revenue_daily"]["transform"] = "SELECT CAST(created_at AS DATE) AS day FROM marts.fct_orders GROUP BY 1"
+    assert cycle(env, pipelines)["revenue_daily"] == "failed"
+    observed = env[1].execute(
+        "SELECT observed FROM check_results WHERE check_name = 'schema' AND NOT passed").fetchone()[0]
+    assert json.loads(observed)["removed"] == ["orders", "revenue_usd"]

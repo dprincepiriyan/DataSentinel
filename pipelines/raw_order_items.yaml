@@ -5,3 +5,19 @@ source:
 target: raw.order_items
 owner: commerce-team
 criticality: high
+contract:
+  columns:
+    order_id:
+      type: VARCHAR
+      not_null: true
+    product_id:
+      type: VARCHAR
+      not_null: true
+    quantity:
+      type: BIGINT
+      not_null: true
+      min: 1
+    unit_price:
+      type: DOUBLE
+      not_null: true
+      min: 0

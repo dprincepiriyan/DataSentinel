@@ -5,3 +5,19 @@ source:
 target: raw.inventory
 owner: ops-team
 criticality: medium
+contract:
+  columns:
+    product_id:
+      type: VARCHAR
+      not_null: true
+    warehouse:
+      type: VARCHAR
+      not_null: true
+    on_hand:
+      type: BIGINT
+      not_null: true
+      min: 0
+    reorder_point:
+      type: BIGINT
+      not_null: true
+      min: 0

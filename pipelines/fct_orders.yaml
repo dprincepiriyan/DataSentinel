@@ -18,3 +18,23 @@ transform: |-
 target: marts.fct_orders
 owner: analytics-team
 criticality: high
+contract:
+  columns:
+    order_id:
+      type: VARCHAR
+      not_null: true
+      unique: true
+    customer_id:
+      type: VARCHAR
+      not_null: true
+    region:
+      type: VARCHAR
+      not_null: true
+    amount_local:
+      type: DOUBLE
+      not_null: true
+      min: 0
+    amount_usd:
+      type: DOUBLE
+      not_null: true
+      min: 0

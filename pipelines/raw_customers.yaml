@@ -6,3 +6,33 @@ source:
 target: raw.customers
 owner: crm-team
 criticality: high
+contract:
+  columns:
+    customer_id:
+      type: VARCHAR
+      not_null: true
+      unique: true
+    name:
+      type: VARCHAR
+    email:
+      type: VARCHAR
+      not_null: true
+    region:
+      type: VARCHAR
+      not_null: true
+      accepted:
+      - na
+      - eu
+      - apac
+      - latam
+      - mea
+    tier:
+      type: VARCHAR
+      not_null: true
+      accepted:
+      - bronze
+      - silver
+      - gold
+    signup_date:
+      type: DATE
+      not_null: true

@@ -1,4 +1,4 @@
-"""Platform state in SQLite: pipeline versions and runs. Later phases add their own tables here."""
+"""Platform state in SQLite: pipeline versions, runs, schema snapshots and check results."""
 import sqlite3
 from datetime import datetime, timezone
 
@@ -23,6 +23,19 @@ CREATE TABLE IF NOT EXISTS runs (
     ended_at   TEXT,
     error      TEXT
 );
+CREATE TABLE IF NOT EXISTS schema_snapshots (
+    run_id      INTEGER PRIMARY KEY REFERENCES runs(id),
+    pipeline    TEXT NOT NULL,
+    schema_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS check_results (
+    run_id     INTEGER NOT NULL REFERENCES runs(id),
+    check_name TEXT NOT NULL,
+    passed     INTEGER NOT NULL,
+    observed,                   -- number for drift checks (history is read back from here), text otherwise
+    expected   TEXT
+);
+CREATE INDEX IF NOT EXISTS check_results_run ON check_results(run_id);
 """
 
 

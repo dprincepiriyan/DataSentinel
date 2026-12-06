@@ -5,3 +5,26 @@ source:
 target: raw.orders
 owner: commerce-team
 criticality: high
+contract:
+  columns:
+    order_id:
+      type: VARCHAR
+      not_null: true
+      unique: true
+    customer_id:
+      type: VARCHAR
+      not_null: true
+    status:
+      type: VARCHAR
+      not_null: true
+      accepted:
+      - placed
+      - shipped
+      - delivered
+      - cancelled
+    currency:
+      type: VARCHAR
+      not_null: true
+    created_at:
+      type: TIMESTAMP
+      not_null: true
