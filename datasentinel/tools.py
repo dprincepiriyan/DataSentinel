@@ -213,15 +213,15 @@ def escalate(ctx, reason: str, cause: str | None = None) -> dict:
     return {"escalated": True}
 
 
-def remediate(db, con, pipelines: dict, fixer, source: str) -> list[int]:
-    """Hand every incident waiting in IMPACT_ASSESSED to fixer(ctx). Returns the incident ids handled.
+def remediate(db, con, pipelines: dict, fixer, source: str, limit: int = -1) -> list[int]:
+    """Hand incidents waiting in IMPACT_ASSESSED to fixer(ctx), at most limit (-1: all). Returns the incident ids handled.
 
     The fixer must finish with submit_fix or escalate; anything else (including a crash) escalates.
     """
     handled = []
-    for inc in db.execute("SELECT id, root_pipeline FROM incidents WHERE state = 'IMPACT_ASSESSED' ORDER BY id").fetchall():
-        if inc["root_pipeline"] not in pipelines:
-            continue
+    waiting = db.execute("SELECT id, root_pipeline FROM incidents WHERE state = 'IMPACT_ASSESSED' ORDER BY id").fetchall()
+    waiting = [inc for inc in waiting if inc["root_pipeline"] in pipelines]
+    for inc in waiting if limit < 0 else waiting[:limit]:
         incidents.transition(db, inc["id"], "REMEDIATING", {"by": source})
         ctx = Context(inc["id"], inc["root_pipeline"], pipelines, con, db, source)
         problem = f"{source} fixer stopped without submitting a fix or escalating"

@@ -176,6 +176,16 @@ def test_runaway_sql_is_stopped(env, monkeypatch):
     assert not report["passed"] and "stopped after" in report["pipelines"][0]["failures"][0]
 
 
+def test_incidents_can_be_handled_one_at_a_time(env):
+    path, db, con = env
+    cycle(env)
+    mock_sources.broken.update(["rename_field", "empty"])
+    cycle(env)
+    incidents.sync(db)
+    handled = [tools.remediate(db, con, registry.load(path / "pipelines"), rules_fixer.fix, "rules", limit=1) for _ in range(3)]
+    assert [len(h) for h in handled] == [1, 1, 0] and handled[0] != handled[1]
+
+
 def test_crashing_fixer_escalates_instead_of_crashing(env):
     path, db, con = env
     cycle(env)

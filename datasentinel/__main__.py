@@ -59,14 +59,16 @@ def main() -> int:
                   f" ({len(high)} high criticality: {', '.join(high) or '-'}); {len(report['columns_at_risk'])} columns at risk;"
                   f" owners: {', '.join(report['owners'])}", flush=True)
         incidents.sync(db)
-        for incident_id in tools.remediate(db, con, pipelines, fixer, args.fixer):
+        # the agent can take minutes: one incident at a time, so healthy pipelines and approvals get their turn in between
+        handled = tools.remediate(db, con, pipelines, fixer, args.fixer, limit=-1 if args.once else 1)
+        for incident_id in handled:
             inc = db.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
             for step in db.execute("SELECT * FROM agent_steps WHERE incident_id = ? ORDER BY rowid", (incident_id,)):
                 print(f"    [agent {step['step']}] {step['tool'] or '(no tool call)'} {(step['input_json'] or '')[:100]}"
                       f" -> {(step['output_json'] or '')[:140]}", flush=True)
             confidence = f", confidence {inc['confidence']}" if inc["confidence"] is not None else ""
             print(f"  incident #{inc['id']} {inc['root_pipeline']}: {inc['state']} ({inc['cause']}{confidence}): {inc['explanation']}", flush=True)
-        next_cycle = time.monotonic() + args.interval
+        next_cycle = time.monotonic() + (0 if handled else args.interval)  # more may be waiting
         while True:
             for incident_id in deploy.step(args.pipelines, con, db, data / "landing"):
                 event = db.execute("SELECT * FROM incident_events WHERE incident_id = ? ORDER BY rowid DESC LIMIT 1", (incident_id,)).fetchone()

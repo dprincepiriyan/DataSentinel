@@ -114,7 +114,7 @@ Checks run on the output, so they cover both a raw batch and a transform's resul
 - **Circuit breaker:** a failure opens a breaker on the root pipeline and saves the impact report. Every downstream pipeline is then **paused** (not run, so neither bad nor stale data spreads), across cycles, until the root succeeds again. When the root succeeds, its breaker closes and the downstream pipelines run in the same cycle. The root keeps retrying every cycle. When a fix is deployed, the deployer coordinates the recovery instead (3.11).
 
 ### 3.6 Incident Orchestrator
-Groups violations from the same root event into one incident (for example, 12 failing pipelines caused by 1 API change) and drives it through the state machine (section 4).
+Groups violations from the same root event into one incident (for example, 12 failing pipelines caused by 1 API change) and drives it through the state machine (section 4). The worker hands the fixer one incident per cycle, so healthy pipelines and approvals are not kept waiting while the agent works through several.
 
 ### 3.7 Remediation Agent
 An LLM tool-use loop that owns an incident from `IMPACT_ASSESSED` until it requests approval, or gives up and escalates.
