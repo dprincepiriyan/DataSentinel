@@ -66,19 +66,21 @@ def run_scenario(name: str, fixer, source: str) -> dict:
         def cycle():
             pipelines = registry.load(d / "pipelines")
             registry.sync_versions(db, pipelines)
-            runner.run_cycle(pipelines, con, db, d / "landing")
-            return pipelines
+            return pipelines, runner.run_cycle(pipelines, con, db, d / "landing")
 
         try:
             mock_sources.broken.clear()
-            pipelines = cycle()
+            pipelines, results = cycle()
+            if set(results.values()) != {"success"}:
+                errors = [f"{r['pipeline']}: {r['error']}" for r in db.execute("SELECT * FROM runs WHERE status = 'failed'")]
+                raise RuntimeError("pipelines fail before anything is broken: " + " | ".join(errors))
             before = _tables(con, [p["target"] for p in pipelines.values()])
             mock_sources.broken.update(breaks)
             if name == "bad_transform":
                 pid, good, bad = BAD_SQL
                 file = d / "pipelines" / f"{pid}.yaml"
                 file.write_text(file.read_text().replace(good, bad))
-            pipelines = cycle()
+            pipelines, _ = cycle()
             incidents.sync(db)
             started = time.time()
             tools.remediate(db, con, pipelines, fixer, source)
