@@ -63,6 +63,9 @@ def run(patched: dict, pipelines: dict, con, db, batch: str | None) -> dict:
                         records = ws.execute("SELECT count(*) FROM (SELECT DISTINCT * FROM source)").fetchone()[0]
                         if entry["rows"] < records:
                             entry["failures"].append(f"deletes data: {records - entry['rows']} of {records} different source records are missing from the output")
+                        before = detector.profile(ws, "source")
+                        entry["failures"] += [f"empties data: {col} has {new} empty values, the source has {old}" for col, now in entry["profile"].items()
+                                              if col in before and (new := now.get("nulls", 0)) > (old := before[col].get("nulls", 0))]
                 if not entry["failures"]:
                     ws.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
                     ws.execute(f"CREATE OR REPLACE TABLE {p['target']} AS SELECT * FROM _output")

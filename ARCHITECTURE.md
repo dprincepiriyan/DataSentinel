@@ -154,14 +154,15 @@ A patch is data, never code: `{"pipeline": <id>, "transform": <SQL>}`, a new tra
 - the SQL must parse with `sqlglot` and be a single `SELECT`,
 - it may read only its declared inputs, `source` (raw pipelines) and its own CTEs. That blocks table functions (`read_text`, `query`, `glob`) and file paths used as tables,
 - functions that read the environment or files (`getenv`, `read_*`, ...) are refused,
-- on a raw pipeline, filling gaps with a constant or adding a constant column is refused: a fix may reshape source data, never make it up.
+- on a raw pipeline, filling gaps with a constant or adding a constant column is refused: a fix may reshape source data, never make it up,
+- `TRY_CAST` and other `TRY` functions are refused there too: they turn values they can't convert into empty ones without an error.
 
 ### 3.9 Sandbox Tester
 Copies the inputs (the quarantined batch for a raw pipeline, plus the warehouse tables the chain reads) into an in-memory DuckDB with **external access switched off and the configuration locked**. Then it runs the patched pipeline **and every pipeline downstream of it**, in order, with all their checks: contracts, schema against the last good run, and row count and mean drift against history. It passes only if the whole chain passes. That catches a fix that makes the root look fine but breaks a report three steps down.
 
 It stops at the first failing pipeline and reports exactly what failed, so the fixer can correct the patch on the next attempt. Every attempt is stored in `fixes`. The warehouse is never touched.
 
-For a raw pipeline, the output must also contain at least as many rows as the batch has different records. Deleting the bad records would pass every check, so it has to be ruled out separately. Removing exact duplicates is allowed.
+For a raw pipeline, the output must also contain at least as many rows as the batch has different records. Deleting the bad records would pass every check, so it has to be ruled out separately. Removing exact duplicates is allowed. A column that keeps its name may not have more empty values than in the batch.
 
 ### 3.10 Approval Gate
 Policy (`deploy.approval_reasons`, in code, not up to the agent). A human must approve when any of these is true:

@@ -1,6 +1,8 @@
 """A patch replaces one pipeline's transform SQL. Patches can come from an LLM, so they are untrusted input."""
+import re
+
 import sqlglot
-from sqlglot import exp
+from sqlglot import TokenType, exp
 from sqlglot.errors import ParseError
 
 from . import registry
@@ -43,6 +45,8 @@ def validate(patch: dict, root: str, pipelines: dict) -> dict:
         if name in BLOCKED_FUNCTIONS or name.startswith("read_"):
             raise PatchError(f"function {name} is not allowed")
     if p["source"]["type"] != "warehouse":  # raw data is the record of what happened: a fix may reshape it, never make it up
+        if any(re.match(r"try(_|\b)", t.text, re.I) for t in sqlglot.tokenize(sql, read="duckdb") if t.token_type != TokenType.STRING):
+            raise PatchError("may not use TRY_CAST or other TRY functions: they silently empty values they can't convert; use CAST or strptime")
         if any(isinstance(e, exp.Literal) for c in tree.find_all(exp.Coalesce) for e in [c.this, *c.expressions]):
             raise PatchError("may not fill missing values with a made-up constant; if the data is missing, escalate")
         if any(not e.is_star and not e.find(exp.Column) for s in tree.find_all(exp.Select) for e in s.expressions):

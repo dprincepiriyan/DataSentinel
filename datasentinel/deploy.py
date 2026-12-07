@@ -10,7 +10,7 @@ from sqlglot import exp, parse_one
 from . import incidents, lineage, patches, registry, runner, sandbox, store
 
 MIN_CONFIDENCE = 0.9
-MAPPING_NODES = {exp.Select, exp.From, exp.Table, exp.Identifier, exp.Column, exp.Dot, exp.Alias, exp.Cast, exp.TryCast, exp.DataType}
+MAPPING_NODES = {exp.Select, exp.From, exp.Table, exp.Identifier, exp.Column, exp.Dot, exp.Alias, exp.Cast, exp.DataType}
 
 
 def approval_reasons(root: str, sql: str, confidence: float, pipelines: dict) -> list[str]:

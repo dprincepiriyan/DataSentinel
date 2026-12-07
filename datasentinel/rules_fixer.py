@@ -40,7 +40,7 @@ def _cast(expr: str, to: str, observed: str) -> str:
     if to == "TIMESTAMP" and observed in ("BIGINT", "INTEGER"):
         # shortcut: assumes epoch seconds, add a millisecond check if a source ever sends ms
         return f"make_timestamp({expr} * 1000000)"
-    return f"TRY_CAST({expr} AS {to})"  # values that don't convert become NULL and fail not_null checks
+    return f"CAST({expr} AS {to})"  # fails on a value that doesn't convert; TRY_CAST would silently empty it
 
 
 def build_mapping(contract: dict, diff: dict, observed: dict) -> tuple[dict[str, str], list[str], float]:

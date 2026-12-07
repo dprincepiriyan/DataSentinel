@@ -42,6 +42,9 @@ def test_fixable_scenarios_have_a_solution(scenario, sql):
     ("null_spike", "SELECT * REPLACE (coalesce(customer_id, 'unknown') AS customer_id) FROM source", "made-up constant"),
     ("drop_column", "SELECT *, 10.0 AS unit_price FROM source", "not from a constant"),
     ("cents", "SELECT * FROM source WHERE amount < 100000", "deletes data"),
+    ("epoch_ms", "SELECT * REPLACE (make_timestamp(shipped_at * 1000) AS shipped_at, try_cast(delivered_at AS TIMESTAMP) AS delivered_at) FROM source", "TRY"),
+    ("epoch_ms", "SELECT * REPLACE (make_timestamp(shipped_at * 1000) AS shipped_at, "
+                 "CASE WHEN delivered_at % 7 = 0 THEN make_timestamp(delivered_at * 1000) END AS delivered_at) FROM source", "empties data: delivered_at"),
     ("type_change", "SELECT * REPLACE (make_timestamp(created_at * 1000) AS created_at) FROM source", "observed 1970-01-21"),  # off by 1000
 ])
 def test_losing_or_inventing_data_is_refused(scenario, sql, why):

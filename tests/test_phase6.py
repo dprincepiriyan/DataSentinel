@@ -170,7 +170,7 @@ def test_recovery_leaves_pipelines_of_another_open_incident_paused(env, ui):
 
 def test_approval_policy(env):
     pipelines = registry.load(env[0] / "pipelines")
-    mapping = 'SELECT source."s"."id" AS shipment_id, TRY_CAST(source.x AS DOUBLE) AS x FROM source'
+    mapping = 'SELECT source."s"."id" AS shipment_id, CAST(source.x AS DOUBLE) AS x FROM source'
     assert deploy.approval_reasons("raw_shipments", mapping, 0.95, pipelines) == []
     assert len(deploy.approval_reasons("raw_shipments", mapping, 0.5, pipelines)) == 1
     for sql in [mapping + " WHERE x > 1", "SELECT 'made up' AS shipment_id FROM source", "SELECT DISTINCT a FROM source", "SELECT x / 100 AS x FROM source"]:
@@ -185,6 +185,18 @@ def test_low_risk_fix_deploys_without_a_human(env, monkeypatch):
     broken(env, "rename_carrier")
     assert states(db)[-5:] == ["TESTED", "DEPLOYED", "RECOVERING", "VALIDATED", "RESOLVED"]
     assert db.execute("SELECT decided_by FROM approvals").fetchone()[0] == "policy"
+
+
+def test_unreadable_values_are_never_emptied_by_a_fix(env, monkeypatch):
+    _, db, con = env
+    monkeypatch.setitem(mock_sources.BREAKS, "mixed_dates", ("shipments", lambda rs: [
+        {**r, "delivered_at": "25.11.2026 10:00"} if r["delivered_at"] and i % 5 < 2 else r for i, r in enumerate(rs)]))
+    cycle(env)
+    before = con.execute("SELECT count(delivered_at) FROM raw.shipments").fetchone()
+    mock_sources.broken.add("mixed_dates")
+    remediate(env)
+    assert states(db)[-1] == "ESCALATED"
+    assert con.execute("SELECT count(delivered_at) FROM raw.shipments").fetchone() == before
 
 
 def test_decision_endpoint_refuses_bad_requests(env, ui):
