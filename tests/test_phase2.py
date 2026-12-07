@@ -3,7 +3,7 @@ import json
 import duckdb
 import pytest
 
-from datasentinel import detector, registry
+from datasentinel import detector, registry, store
 from demo import mock_sources
 from tests.test_phase1 import cycle, env  # noqa: F401  (env is a fixture)
 
@@ -87,6 +87,15 @@ def test_schema_flattens_structs_and_quotes_hostile_names():
     assert detector.schema(con, "t") == {"order.id": "VARCHAR", "order.customer.id": "INTEGER", 'x"; DROP TABLE t; --': "INTEGER"}
     diff = detector.diff_schema({"order_id": "VARCHAR", "n": "INTEGER"}, {"order.id": "VARCHAR", "n": "BIGINT"})
     assert diff == {"removed": ["order_id"], "added": {"order.id": "VARCHAR"}, "type_changed": {"n": ["INTEGER", "BIGINT"]}}
+
+
+def test_history_lookup_uses_an_index():
+    db, plans = store.connect(":memory:"), []
+    db.set_trace_callback(plans.append)
+    detector._history(db, "p", "volume")
+    db.set_trace_callback(None)
+    plan = " ".join(r["detail"] for r in db.execute("EXPLAIN QUERY PLAN " + plans[0]))
+    assert "runs_pipeline" in plan and "SCAN" not in plan  # a scan makes every cycle slower as history grows
 
 
 @pytest.mark.parametrize("value, passed", [(-10, True), (-20, True), (-40, False), (-1, False), (10, False)])

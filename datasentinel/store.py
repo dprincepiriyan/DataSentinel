@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS runs (
     ended_at   TEXT,
     error      TEXT
 );
+CREATE INDEX IF NOT EXISTS runs_pipeline ON runs(pipeline, id);  -- every check looks up its pipeline's recent runs
 CREATE TABLE IF NOT EXISTS schema_snapshots (
     run_id      INTEGER PRIMARY KEY REFERENCES runs(id),
     pipeline    TEXT NOT NULL,
