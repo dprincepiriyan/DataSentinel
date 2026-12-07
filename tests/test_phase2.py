@@ -89,6 +89,12 @@ def test_schema_flattens_structs_and_quotes_hostile_names():
     assert diff == {"removed": ["order_id"], "added": {"order.id": "VARCHAR"}, "type_changed": {"n": ["INTEGER", "BIGINT"]}}
 
 
+@pytest.mark.parametrize("value, passed", [(-10, True), (-20, True), (-40, False), (-1, False), (10, False)])
+def test_drift_of_a_negative_average(monkeypatch, value, passed):
+    monkeypatch.setattr(detector, "_history", lambda *args: [-10.0])
+    assert detector._drift(None, "p", "mean:balance", value, detector.MEAN_BAND)["passed"] is passed
+
+
 def test_pipeline_without_contract_uses_last_good_schema(env):
     cycle(env)
     pipelines = registry.load(env[0] / "pipelines")

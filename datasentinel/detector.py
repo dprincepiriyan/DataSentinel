@@ -66,7 +66,7 @@ def _drift(db, pipeline, check, value, band) -> dict:
     base = median(past) if past else None
     if value is None or not base:
         return {"check": check, "passed": True, "observed": value, "expected": "no history yet"}
-    low, high = base * band[0], base * band[1]
+    low, high = sorted((base * band[0], base * band[1]))  # a negative average turns the limits around
     return {"check": check, "passed": low <= value <= high, "observed": round(value, 4),
             "expected": f"between {low:.4g} and {high:.4g} (median of last {len(past)} good runs: {base:.4g})"}
 
