@@ -6,7 +6,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import detector, lineage
+from . import detector, lineage, runner
 from .connectors import sql_str
 
 
@@ -50,12 +50,16 @@ def existing_tables(con) -> set[str]:
 
 
 def run(patched: dict, pipelines: dict, con, db, batch: str | None) -> dict:
-    """Run the patched pipeline and everything downstream of it on copies, with all their checks.
+    """Run the patched pipeline and everything healthy downstream of it on copies, with all their checks.
 
     batch: the landed source file to test a raw pipeline on (the quarantined batch).
     """
     root = patched["id"]
     chain = [root, *lineage.downstream(pipelines, root)]
+    # a pipeline further down with its own open incident fails whatever this fix does; its own recovery tests that part
+    broken = runner.open_breakers(db).keys() & set(chain[1:])
+    skipped = broken | {pid for b in broken for pid in lineage.downstream(pipelines, b)}
+    chain = [pid for pid in chain if pid not in skipped]
     produced = {pipelines[pid]["target"] for pid in chain}
     inputs = {pipelines[d]["target"] for pid in chain for d in pipelines[pid]["depends_on"]} - produced
     copies = {t: t for t in sorted(inputs & existing_tables(con))}  # a missing input shows up as a clear SQL error below

@@ -158,7 +158,7 @@ A patch is data, never code: `{"pipeline": <id>, "transform": <SQL>}`, a new tra
 - `TRY_CAST` and other `TRY` functions are refused there too: they turn values they can't convert into empty ones without an error.
 
 ### 3.9 Sandbox Tester
-Copies the inputs (the quarantined batch for a raw pipeline, plus the warehouse tables the chain reads) into an in-memory DuckDB with **external access switched off, limited memory, 60 seconds per pipeline, and the configuration locked**. Then it runs the patched pipeline **and every pipeline downstream of it**, in order, with all their checks: contracts, schema against the last good run, and row count and mean drift against history. It passes only if the whole chain passes. That catches a fix that makes the root look fine but breaks a report three steps down.
+Copies the inputs (the quarantined batch for a raw pipeline, plus the warehouse tables the chain reads) into an in-memory DuckDB with **external access switched off, limited memory, 60 seconds per pipeline, and the configuration locked**. Then it runs the patched pipeline **and every pipeline downstream of it**, in order, with all their checks: contracts, schema against the last good run, and row count and mean drift against history. It passes only if the whole chain passes. Pipelines further down that already have their own open incident are left out, together with everything after them: they fail whatever this fix does. That catches a fix that makes the root look fine but breaks a report three steps down.
 
 It stops at the first failing pipeline and reports exactly what failed, so the fixer can correct the patch on the next attempt. Every attempt is stored in `fixes`. The warehouse is never touched.
 

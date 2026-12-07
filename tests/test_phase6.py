@@ -169,6 +169,24 @@ def test_recovery_leaves_pipelines_of_another_open_incident_paused(env, ui):
     assert runner.open_breakers(db) == {}
 
 
+def test_two_breaks_on_one_path_are_fixed_one_after_the_other(env, ui):
+    path, db, _ = env
+    cycle(env)
+    file = path / "pipelines" / "fct_orders.yaml"
+    good = file.read_text()
+    file.write_text(good.replace("i.unit_price", "i.price"))
+    cycle(env)
+    mock_sources.broken.add("nest_fields")
+    remediate(env)
+    incident = {r["root_pipeline"]: r["id"] for r in db.execute("SELECT * FROM incidents")}
+    decide(ui, incident["raw_orders"])
+    step(env)
+    assert states(db, incident["raw_orders"])[-1] == "RESOLVED"
+    assert states(db, incident["fct_orders"])[-1] == "ESCALATED" and "fct_orders" in runner.open_breakers(db)
+    file.write_text(good)  # someone corrects the typo
+    assert set(cycle(env).values()) == {"success"}
+
+
 def test_approval_policy(env):
     pipelines = registry.load(env[0] / "pipelines")
     mapping = 'SELECT source."s"."id" AS shipment_id, CAST(source.x AS DOUBLE) AS x FROM source'
