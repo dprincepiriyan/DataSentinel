@@ -13,9 +13,11 @@ MIN_CONFIDENCE = 0.9
 MAPPING_NODES = {exp.Select, exp.From, exp.Table, exp.Identifier, exp.Column, exp.Dot, exp.Alias, exp.Cast, exp.DataType}
 
 
-def approval_reasons(root: str, sql: str, confidence: float, pipelines: dict) -> list[str]:
+def approval_reasons(root: str, sql: str, confidence: float, source: str, pipelines: dict) -> list[str]:
     """Why a human must approve this fix. An empty list means it may deploy by itself."""
     reasons = []
+    if source == "agent":  # its own confidence says little: in real runs it was 0.95 or 1 for right and wrong fixes alike
+        reasons.append("written by the AI agent")
     if high := [pid for pid in [root, *lineage.downstream(pipelines, root)] if pipelines[pid].get("criticality") == "high"]:
         reasons.append(f"affects high-criticality pipelines: {', '.join(high)}")
     if confidence < MIN_CONFIDENCE:
@@ -51,7 +53,7 @@ def step(pipelines_dir, con, db, landing_dir: Path) -> list[int]:
 def _gate(pipelines_dir, db) -> list[int] | None:
     """Returns the incidents gated, or None if the pipeline files can't be loaded right now."""
     tested = db.execute(
-        """SELECT i.*, f.id AS fix_id, f.patch_json FROM incidents i JOIN fixes f ON f.incident_id = i.id AND f.submitted
+        """SELECT i.*, f.id AS fix_id, f.patch_json, f.source FROM incidents i JOIN fixes f ON f.incident_id = i.id AND f.submitted
            WHERE i.state = 'TESTED' AND f.id NOT IN (SELECT fix_id FROM approvals)""").fetchall()
     if not tested:
         return []
@@ -62,7 +64,7 @@ def _gate(pipelines_dir, db) -> list[int] | None:
         if root not in pipelines:
             incidents.transition(db, inc["id"], "ESCALATED", {"reason": f"pipeline {root} no longer exists"})
             continue
-        reasons = approval_reasons(root, json.loads(inc["patch_json"])["transform"], inc["confidence"], pipelines)
+        reasons = approval_reasons(root, json.loads(inc["patch_json"])["transform"], inc["confidence"], inc["source"], pipelines)
         auto = (None, None) if reasons else ("approved", "policy")
         db.execute("INSERT INTO approvals (fix_id, base_version, reasons_json, decision, decided_by, requested_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                    (inc["fix_id"], pipelines[root]["_version"], json.dumps(reasons), *auto, store.now(), None if reasons else store.now()))

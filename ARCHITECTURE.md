@@ -166,6 +166,7 @@ For a raw pipeline, the output must also contain at least as many rows as the ba
 
 ### 3.10 Approval Gate
 Policy (`deploy.approval_reasons`, in code, not up to the agent). A human must approve when any of these is true:
+- the AI agent wrote the fix. Its own confidence is no guide: in real runs it was 0.95 or 1 for right and wrong fixes alike,
 - the pipeline **or anything downstream of it** is `criticality: high`,
 - confidence is below 0.9,
 - the SQL does more than rename or cast columns (filters, joins, arithmetic, constants).

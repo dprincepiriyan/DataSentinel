@@ -190,11 +190,12 @@ def test_two_breaks_on_one_path_are_fixed_one_after_the_other(env, ui):
 def test_approval_policy(env):
     pipelines = registry.load(env[0] / "pipelines")
     mapping = 'SELECT source."s"."id" AS shipment_id, CAST(source.x AS DOUBLE) AS x FROM source'
-    assert deploy.approval_reasons("raw_shipments", mapping, 0.95, pipelines) == []
-    assert len(deploy.approval_reasons("raw_shipments", mapping, 0.5, pipelines)) == 1
+    assert deploy.approval_reasons("raw_shipments", mapping, 0.95, "rules", pipelines) == []
+    assert deploy.approval_reasons("raw_shipments", mapping, 1.0, "agent", pipelines) == ["written by the AI agent"]
+    assert len(deploy.approval_reasons("raw_shipments", mapping, 0.5, "rules", pipelines)) == 1
     for sql in [mapping + " WHERE x > 1", "SELECT 'made up' AS shipment_id FROM source", "SELECT DISTINCT a FROM source", "SELECT x / 100 AS x FROM source"]:
-        assert "more than rename" in deploy.approval_reasons("raw_shipments", sql, 0.95, pipelines)[0]
-    assert "stg_payments" in deploy.approval_reasons("raw_payments", mapping, 0.95, pipelines)[0]
+        assert "more than rename" in deploy.approval_reasons("raw_shipments", sql, 0.95, "rules", pipelines)[0]
+    assert "stg_payments" in deploy.approval_reasons("raw_payments", mapping, 0.95, "rules", pipelines)[0]
 
 
 def test_low_risk_fix_deploys_without_a_human(env, monkeypatch):
