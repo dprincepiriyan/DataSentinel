@@ -1,11 +1,30 @@
 """Try a patch on copies of the data, never on the warehouse."""
 import tempfile
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
 
 from . import detector, lineage
 from .connectors import sql_str
+
+
+QUERY_SECONDS = 60
+
+
+@contextmanager
+def time_limit(ws):
+    """Stop whatever ws is running after QUERY_SECONDS: one forgotten join condition must not hang the platform."""
+    timer = threading.Timer(QUERY_SECONDS, ws.interrupt)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    except duckdb.InterruptException:
+        raise duckdb.OperationalError(f"stopped after {QUERY_SECONDS} seconds; is a join condition missing?") from None
+    finally:
+        timer.cancel()
 
 
 def workspace(con, copies: dict[str, str]):
@@ -19,6 +38,8 @@ def workspace(con, copies: dict[str, str]):
                 ws.execute(f"CREATE SCHEMA IF NOT EXISTS {name.split('.')[0]}")
             ws.execute(f"CREATE TABLE {name} AS SELECT * FROM {sql_str(path)}")
     ws.execute("SET TimeZone = 'UTC'")  # same as the runner, so a date fix gives the same result everywhere
+    ws.execute("SET memory_limit = '4GB'")
+    ws.execute("SET temp_directory = ''")  # too big for memory is an error, not a full disk
     ws.execute("SET enable_external_access = false")  # patched SQL may come from an LLM
     ws.execute("SET lock_configuration = true")
     return ws
@@ -50,25 +71,10 @@ def run(patched: dict, pipelines: dict, con, db, batch: str | None) -> dict:
             entry = {"id": pid, "passed": False, "rows": None, "failures": []}
             report["pipelines"].append(entry)
             try:
-                ws.execute(f"CREATE OR REPLACE TEMP TABLE _output AS {p['transform']}")
-                _, checks = detector.check(ws, db, p, "_output")
+                with time_limit(ws):
+                    _run_one(ws, db, p, entry, is_root=pid == root)
             except duckdb.Error as e:
                 entry["failures"].append(f"{type(e).__name__}: {e}")
-            else:
-                entry["rows"] = ws.execute("SELECT count(*) FROM _output").fetchone()[0]
-                entry["failures"] = [detector.describe(r) for r in checks if not r["passed"]]
-                if pid == root:
-                    entry["profile"] = detector.profile(ws, "_output")
-                    if "source" in copies:  # checks can't tell a repaired batch from one with the bad records deleted
-                        records = ws.execute("SELECT count(*) FROM (SELECT DISTINCT * FROM source)").fetchone()[0]
-                        if entry["rows"] < records:
-                            entry["failures"].append(f"deletes data: {records - entry['rows']} of {records} different source records are missing from the output")
-                        before = detector.profile(ws, "source")
-                        entry["failures"] += [f"empties data: {col} has {new} empty values, the source has {old}" for col, now in entry["profile"].items()
-                                              if col in before and (new := now.get("nulls", 0)) > (old := before[col].get("nulls", 0))]
-                if not entry["failures"]:
-                    ws.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
-                    ws.execute(f"CREATE OR REPLACE TABLE {p['target']} AS SELECT * FROM _output")
             entry["passed"] = not entry["failures"]
             if not entry["passed"]:
                 report["passed"] = False
@@ -77,3 +83,23 @@ def run(patched: dict, pipelines: dict, con, db, batch: str | None) -> dict:
     finally:
         ws.close()
     return report
+
+
+def _run_one(ws, db, p: dict, entry: dict, is_root: bool) -> None:
+    """Run one pipeline in the workspace, put what it did in entry, and load its output if every check passed."""
+    ws.execute(f"CREATE OR REPLACE TEMP TABLE _output AS {p['transform']}")
+    _, checks = detector.check(ws, db, p, "_output")
+    entry["rows"] = ws.execute("SELECT count(*) FROM _output").fetchone()[0]
+    entry["failures"] = [detector.describe(r) for r in checks if not r["passed"]]
+    if is_root:
+        entry["profile"] = detector.profile(ws, "_output")
+        if p["source"]["type"] != "warehouse":  # checks can't tell a repaired batch from one with the bad records deleted
+            records = ws.execute("SELECT count(*) FROM (SELECT DISTINCT * FROM source)").fetchone()[0]
+            if entry["rows"] < records:
+                entry["failures"].append(f"deletes data: {records - entry['rows']} of {records} different source records are missing from the output")
+            before = detector.profile(ws, "source")
+            entry["failures"] += [f"empties data: {col} has {new} empty values, the source has {old}" for col, now in entry["profile"].items()
+                                  if col in before and (new := now.get("nulls", 0)) > (old := before[col].get("nulls", 0))]
+    if not entry["failures"]:
+        ws.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
+        ws.execute(f"CREATE OR REPLACE TABLE {p['target']} AS SELECT * FROM _output")

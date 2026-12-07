@@ -130,10 +130,11 @@ def query_sample(ctx, sql: str) -> dict:
     if ctx._sample_ws is None:
         ctx._sample_ws = sandbox.workspace(ctx.con, _sample_tables(ctx))
     try:
-        cur = ctx._sample_ws.execute(f"SELECT * FROM ({sql}) LIMIT {SAMPLE_LIMIT}")
+        with sandbox.time_limit(ctx._sample_ws):
+            cur = ctx._sample_ws.execute(f"SELECT * FROM ({sql}) LIMIT {SAMPLE_LIMIT}")
+            return {"columns": [d[0] for d in cur.description], "rows": [list(map(_plain, r)) for r in cur.fetchall()]}
     except Exception as e:
         raise ToolError(f"{type(e).__name__}: {e}") from None
-    return {"columns": [d[0] for d in cur.description], "rows": [list(map(_plain, r)) for r in cur.fetchall()]}
 
 
 def _plain(value):

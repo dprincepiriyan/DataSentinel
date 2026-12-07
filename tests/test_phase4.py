@@ -155,6 +155,18 @@ def test_query_sample_reads_copies_only(env):
             tools.query_sample(ctx, bad)
 
 
+def test_runaway_sql_is_stopped(env, monkeypatch):
+    break_and_remediate(env, "cents")
+    ctx = context(env, "raw_payments")
+    monkeypatch.setattr(sandbox, "QUERY_SECONDS", 1)
+    joins = "source a, source b, source c, source d WHERE a.amount < b.amount + c.amount - d.amount"
+    with pytest.raises(tools.ToolError, match="stopped after 1 seconds"):
+        tools.query_sample(ctx, f"SELECT count(*) FROM {joins}")
+    assert tools.query_sample(ctx, "SELECT 1 AS x")["rows"] == [[1]]  # the copy still works afterwards
+    report = tools.run_sandbox(ctx, {"pipeline": "raw_payments", "transform": f"SELECT a.* FROM {joins}"})
+    assert not report["passed"] and "stopped after" in report["pipelines"][0]["failures"][0]
+
+
 def test_crashing_fixer_escalates_instead_of_crashing(env):
     path, db, con = env
     cycle(env)
