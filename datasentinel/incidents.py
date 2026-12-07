@@ -1,8 +1,8 @@
 """Incident state machine. One incident per opened circuit breaker.
 
-DETECTED -> IMPACT_ASSESSED -> REMEDIATING -> TESTED     (fix passed the sandbox; approval and deploy come in Phase 6)
-                                           -> ESCALATED  (handed to a human)
-Any open state -> RESOLVED when the root pipeline succeeds again on its own (the breaker closed).
+DETECTED -> IMPACT_ASSESSED -> REMEDIATING -> TESTED [-> AWAITING_APPROVAL] -> DEPLOYED -> RECOVERING -> VALIDATED -> RESOLVED
+ESCALATED (handed to a human): the fixer gave up, the fix was rejected or went stale, or recovery failed (via ROLLED_BACK).
+An incident also goes to RESOLVED when the root pipeline succeeds again on its own (the breaker closed).
 """
 import json
 
@@ -13,7 +13,12 @@ TRANSITIONS = {
     "DETECTED": {"IMPACT_ASSESSED", "RESOLVED"},
     "IMPACT_ASSESSED": {"REMEDIATING", "RESOLVED"},
     "REMEDIATING": {"TESTED", "ESCALATED", "RESOLVED"},
-    "TESTED": {"RESOLVED"},
+    "TESTED": {"AWAITING_APPROVAL", "DEPLOYED", "ESCALATED", "RESOLVED"},
+    "AWAITING_APPROVAL": {"DEPLOYED", "ESCALATED", "RESOLVED"},
+    "DEPLOYED": {"RECOVERING", "ROLLED_BACK"},
+    "RECOVERING": {"VALIDATED", "ROLLED_BACK"},
+    "VALIDATED": {"RESOLVED"},
+    "ROLLED_BACK": {"ESCALATED"},
     "ESCALATED": {"RESOLVED"},
     "RESOLVED": set(),
 }

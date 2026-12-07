@@ -8,7 +8,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import agent, incidents, llm, registry, rules_fixer, runner, store, tools
+from . import agent, deploy, incidents, llm, registry, rules_fixer, runner, store, tools
 
 
 def main() -> int:
@@ -28,6 +28,7 @@ def main() -> int:
     data.mkdir(exist_ok=True)
     db = store.connect(data / "state.db")
     con = duckdb.connect(str(data / "warehouse.duckdb"))
+    deploy.recover_interrupted(args.pipelines, db)
     # shortcut: every pipeline runs each cycle, add per-pipeline schedules if sources need different cadences
     while True:
         pipelines = registry.load(args.pipelines)  # reload so edits and deploys are picked up
@@ -53,9 +54,16 @@ def main() -> int:
                       f" -> {(step['output_json'] or '')[:140]}", flush=True)
             confidence = f", confidence {inc['confidence']}" if inc["confidence"] is not None else ""
             print(f"  incident #{inc['id']} {inc['root_pipeline']}: {inc['state']} ({inc['cause']}{confidence}): {inc['explanation']}", flush=True)
+        next_cycle = time.monotonic() + args.interval
+        while True:
+            for incident_id in deploy.step(args.pipelines, con, db, data / "landing"):
+                event = db.execute("SELECT * FROM incident_events WHERE incident_id = ? ORDER BY rowid DESC LIMIT 1", (incident_id,)).fetchone()
+                print(f"  incident #{incident_id}: {event['to_state']} {event['detail_json']}", flush=True)
+            if args.once or time.monotonic() >= next_cycle:
+                break
+            time.sleep(1)  # pick up approvals from the UI quickly
         if args.once:
             return 1 if counts["failed"] or counts["paused"] else 0
-        time.sleep(args.interval)
 
 
 if __name__ == "__main__":

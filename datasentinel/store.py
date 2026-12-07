@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS runs (
     id         INTEGER PRIMARY KEY,
     pipeline   TEXT NOT NULL,
     version    INTEGER NOT NULL,
-    status     TEXT NOT NULL,   -- running | success | failed | paused
+    status     TEXT NOT NULL,   -- running | success | failed | paused | rolled_back
     rows       INTEGER,
     batch_path TEXT,            -- landed source batch, kept for quarantine and sandbox replays
     started_at TEXT NOT NULL,
@@ -73,6 +73,16 @@ CREATE TABLE IF NOT EXISTS fixes (          -- every patch tried in the sandbox
     passed        INTEGER NOT NULL,
     submitted     INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approvals (      -- one per submitted fix; decision stays NULL until someone (or the policy) decides
+    fix_id       INTEGER PRIMARY KEY REFERENCES fixes(id),
+    base_version INTEGER NOT NULL,          -- pipeline version the fix was tested against; also the rollback point
+    reasons_json TEXT NOT NULL,             -- why a human must decide; [] means the policy approved it
+    decision     TEXT,                      -- approved | rejected
+    decided_by   TEXT,
+    comment      TEXT,
+    requested_at TEXT NOT NULL,
+    decided_at   TEXT
 );
 CREATE TABLE IF NOT EXISTS agent_steps (    -- the agent's full trace: every model turn and tool call
     incident_id INTEGER NOT NULL REFERENCES incidents(id),

@@ -11,6 +11,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 3 (done):** pipeline and column lineage, impact reports, and circuit breakers that pause everything downstream of a failure.
 - **Phase 4 (done):** incidents, remediation tools, patch validation, a locked sandbox that tests a fix on the whole downstream chain, and a rule-based fixer as the baseline.
 - **Phase 5 (in progress):** an LLM remediation agent (tool-use loop, budgets, full trace) for a free local model through Ollama. The loop is tested with a scripted model; real-model runs are next.
+- **Phase 6 (done):** approval policy, incident UI, versioned deploys, recovery in one transaction, validation, and automatic rollback.
+
+![Approving a fix](docs/approval.png)
 
 ## Quickstart
 
@@ -40,6 +43,17 @@ curl -X POST localhost:9000/admin/reset
 ```
 
 Other breaks: `nest_fields`, `type_change`, `drop_column`, `cents`, `empty`, `duplicates`, `null_spike`, `volume_drop`, `currency_case` (only visible downstream, in `fct_orders`). Quarantined output is in the `quarantine` schema.
+
+### Approve and deploy a fix
+
+```bash
+# terminal 3: incident UI on http://localhost:8000
+.venv/bin/uvicorn datasentinel.api:app --port 8000
+```
+
+Keep the worker running (`python -m datasentinel`), break a source, and open the page. Once the fix has passed the sandbox, approve it there. The worker deploys it, recovers everything downstream and resolves the incident, or rolls back if a check fails.
+
+Deploying edits the YAML in `pipelines/`. Run `python -m demo.generate` to get the original demo pipelines back.
 
 ### The agent (free, local model)
 

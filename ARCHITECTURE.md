@@ -111,7 +111,7 @@ Checks run on the output, so they cover both a raw batch and a transform's resul
 - **Pipeline level** comes from `depends_on`. The registry refuses a pipeline whose SQL reads tables its `depends_on` doesn't provide, because the circuit breaker relies on that list being right.
 - **Column level** comes from `sqlglot`, using the warehouse's current schema. Each output column maps to the source columns it is computed from. Columns used only to filter or join (WHERE, JOIN, GROUP BY) feed every output column, because breaking them changes which rows exist.
 - **Impact report**, built when a pipeline fails: the downstream pipelines (with owner and criticality), the columns at risk, and the teams to notify. If the failure points at specific columns (a removed column, a null spike), only columns derived from them are at risk. Table-level failures (row count, volume, duplicates, a crash) put every column derived from the table at risk. Pipelines whose lineage can't be worked out yet (target never built) are listed as `lineage_unknown`.
-- **Circuit breaker:** a failure opens a breaker on the root pipeline and saves the impact report. Every downstream pipeline is then **paused** (not run, so neither bad nor stale data spreads), across cycles, until the root succeeds again. When the root succeeds, its breaker closes and the downstream pipelines run in the same cycle. The root keeps retrying every cycle. From Phase 6, recovery is coordinated by the deployer instead.
+- **Circuit breaker:** a failure opens a breaker on the root pipeline and saves the impact report. Every downstream pipeline is then **paused** (not run, so neither bad nor stale data spreads), across cycles, until the root succeeds again. When the root succeeds, its breaker closes and the downstream pipelines run in the same cycle. The root keeps retrying every cycle. When a fix is deployed, the deployer coordinates the recovery instead (3.11).
 
 ### 3.6 Incident Orchestrator
 Groups violations from the same root event into one incident (for example, 12 failing pipelines caused by 1 API change) and drives it through the state machine (section 4).
@@ -128,7 +128,7 @@ The first message is a **briefing**: the incident (failed checks, error, impact 
 | Tool | Does | Side effects |
 |---|---|---|
 | `get_pipeline(pipeline)` | Definition: source, depends_on, target, contract, transform SQL | none |
-| `get_schema_diff(pipeline)` | Expected (contract or last good run) vs. observed schema of the latest run | none |
+| `get_schema_diff(pipeline)` | Expected (contract or last good run) vs. observed schema of the latest run. For a raw pipeline that is the landed batch, so it works even when the SQL crashed on it | none |
 | `get_lineage(pipeline, direction)` | Upstream or downstream pipelines | none |
 | `get_run_history(pipeline, n)` | Recent runs, errors, failed checks | none |
 | `query_sample(sql)` | One read-only SELECT on copies: `quarantined`, `last_good` and all upstream tables (20 rows max) | none (locked copy) |
@@ -161,28 +161,35 @@ Copies the inputs (the quarantined batch for a raw pipeline, plus the warehouse 
 It stops at the first failing pipeline and reports exactly what failed, so the fixer can correct the patch on the next attempt. Every attempt is stored in `fixes`. The warehouse is never touched.
 
 ### 3.10 Approval Gate
-Policy (in code, not up to the agent):
-- `criticality: high`, or confidence < 0.9, or the patch touches more than column mappings → **human approval** in the UI. The reviewer sees the diff, the sandbox report, the impact and the agent's reasoning trace.
-- Otherwise → auto-approve, recorded in the audit log.
+Policy (`deploy.approval_reasons`, in code, not up to the agent). A human must approve when any of these is true:
+- the pipeline **or anything downstream of it** is `criticality: high`,
+- confidence is below 0.9,
+- the SQL does more than rename or cast columns (filters, joins, arithmetic, constants).
+
+Otherwise the policy approves it, and that is recorded the same way. The reviewer sees the SQL diff, the reasons approval is needed, the sandbox results, the impact and the agent's trace.
+
+**UI (`api.py`, `ui.html`):** reads the platform state and records decisions, nothing else. The worker picks a decision up within a second and is the only process that touches the warehouse. Each fix gets one decision. There is no login yet, so it only answers on localhost and refuses requests from other websites.
 
 ### 3.11 Deployer + Recovery Coordinator
-- Saves the patched definition as a new version and activates it.
-- Re-runs the failed pipeline on the quarantined batches, then each paused downstream pipeline **in topological order**, then lifts the circuit breaker.
+1. **Check again.** A fix may have waited hours. If the pipeline was edited since the test, or the fix no longer passes the sandbox on the latest failed batch, the incident is escalated instead.
+2. **Deploy.** The pipeline's YAML file is replaced atomically and recorded as a new version, with who approved it.
+3. **Recover.** The quarantined batch is replayed through the fixed pipeline, then every downstream pipeline runs in order, all in **one warehouse transaction**. Tables are fully refreshed, so the latest batch is enough. Pipelines also held back by another open incident stay paused until that one recovers. If the fixed pipeline itself is downstream of an open incident, the deploy waits.
+4. The circuit breaker closes.
 
 ### 3.12 Post-deploy Validator
-Runs the contracts and quality checks on every downstream table touched. On failure: **automatic rollback** to the previous version, then the incident is escalated.
+Every pipeline in the recovery run goes through its normal contract, quality and drift checks before the transaction commits. If one fails, the transaction is undone, the previous YAML version is restored, those runs are marked `rolled_back` so they don't count as good history, and the incident is escalated. If the platform stops half-way, the same rollback happens at the next start, before any pipeline runs.
 
 ## 4. Incident lifecycle
 
 ```
 DETECTED → IMPACT_ASSESSED → REMEDIATING → TESTED
-   → (AWAITING_APPROVAL) → DEPLOYED → RECOVERING → VALIDATED → RESOLVED       (Phase 6 adds these)
+   → (AWAITING_APPROVAL) → DEPLOYED → RECOVERING → VALIDATED → RESOLVED
 
 failure paths:
   fixer calls escalate, runs out of budget or crashes → ESCALATED
-  approval rejected ................................. → ESCALATED
-  VALIDATED fails ................... → ROLLED_BACK → ESCALATED
-  root pipeline succeeds again on its own (any open state) → RESOLVED
+  approval rejected, or the fix went stale .......... → ESCALATED
+  recovery fails or is interrupted .. → ROLLED_BACK → ESCALATED
+  root pipeline succeeds again on its own → RESOLVED
 ```
 
 An incident opens for every circuit breaker. `incidents.py` only allows the transitions above. Diagnosis and each patch attempt are recorded in the incident's `fixes` and events rather than being separate states. `submit_fix` and `escalate` refuse to act unless the incident is `REMEDIATING`. Each transition is a row in `incident_events`, which gives the audit trail.
@@ -215,7 +222,7 @@ An incident opens for every circuit breaker. `incidents.py` only allows the tran
 | `agent_steps` | incident_id, step, tool, input_json, output_json, reasoning, tokens, at |
 | `fixes` | incident_id, attempt, patch, source (agent/rules), sandbox_report, passed, submitted |
 | `eval_results` | run_id, scenario, mode (agent/rules), diagnosed_ok, fixed, attempts, tokens, false_fix |
-| `approvals` | fix_id, decision, by, at, comment |
+| `approvals` | fix_id, base_version, reasons, decision, decided_by, comment, requested_at, decided_at |
 
 ## 7. Repository layout
 
@@ -232,9 +239,10 @@ datasentinel/
   rules_fixer.py   # rule-based baseline / no-API-key fallback
   patches.py       # patch validation (scope, sqlglot, no contract edits)
   sandbox.py       # test patch on sample data
-  deploy.py        # versioned deploy, recovery, rollback, validation
+  deploy.py        # approval policy, versioned deploy, recovery, validation, rollback
   llm.py           # the only file that calls the model (OpenAI-compatible API)
-  api.py           # FastAPI: incidents, live agent trace, approvals, lineage
+  api.py           # FastAPI: incidents, live agent trace, approvals
+  ui.html          # the incident page
   store.py         # SQLite schema + queries
 pipelines/         # YAML definitions (generated by demo/generate.py)
 demo/

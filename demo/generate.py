@@ -7,8 +7,7 @@
 import argparse
 from pathlib import Path
 
-import yaml
-
+from datasentinel import registry
 from demo.mock_sources import REGIONS, build_crm
 
 RAW = {  # name: (system, owner, criticality)
@@ -176,24 +175,12 @@ def pipelines(crm_path: Path, api_base: str) -> list[dict]:
     return out
 
 
-class Dumper(yaml.SafeDumper):
-    def ignore_aliases(self, data):  # write shared contract specs out in full, not as &id001 anchors
-        return True
-
-
-def _str(dumper, s):  # multi-line SQL as readable YAML blocks
-    return dumper.represent_scalar("tag:yaml.org,2002:str", s, style="|" if "\n" in s else None)
-
-
-Dumper.add_representer(str, _str)
-
-
 def generate(pipelines_dir: Path, crm_path: Path, api_base: str) -> int:
     pipelines_dir.mkdir(parents=True, exist_ok=True)
     build_crm(crm_path)
     defs = pipelines(crm_path, api_base)
     for p in defs:
-        (pipelines_dir / f"{p['id']}.yaml").write_text(yaml.dump(p, Dumper=Dumper, sort_keys=False))
+        (pipelines_dir / f"{p['id']}.yaml").write_text(registry.dump(p))
     return len(defs)
 
 

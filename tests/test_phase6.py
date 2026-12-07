@@ -1,0 +1,199 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from datasentinel import api, deploy, incidents, registry, rules_fixer, runner, tools
+from demo import mock_sources
+from tests.test_phase1 import cycle, env  # noqa: F401  (env is a fixture)
+from tests.test_phase2 import reset_breaks  # noqa: F401  (autouse fixture)
+
+
+@pytest.fixture
+def ui(env, monkeypatch):
+    monkeypatch.setattr(api, "DATA", env[0])
+    return TestClient(api.app, base_url="http://localhost")
+
+
+def step(env):
+    path, db, con = env
+    return deploy.step(path / "pipelines", con, db, path / "landing")
+
+
+def remediate(env):
+    path, db, con = env
+    cycle(env)
+    incidents.sync(db)
+    tools.remediate(db, con, registry.load(path / "pipelines"), rules_fixer.fix, "rules")
+    step(env)
+
+
+def broken(env, *names):
+    cycle(env)
+    mock_sources.broken.update(names)
+    remediate(env)
+
+
+def decide(ui, incident_id=1, decision="approved", **kw):
+    fix_id = ui.get(f"/api/incidents/{incident_id}").json()["approval"]["fix_id"]
+    return ui.post(f"/api/fixes/{fix_id}/decision", json={"decision": decision, "by": "Asha", "comment": "ok"}, **kw)
+
+
+def states(db, incident_id=1):
+    return [r[0] for r in db.execute("SELECT to_state FROM incident_events WHERE incident_id = ? ORDER BY rowid", (incident_id,))]
+
+
+def total(con):
+    return con.execute("SELECT count(*), round(sum(revenue_usd), 2) FROM marts.revenue_daily").fetchone()
+
+
+def test_api_change_goes_from_detection_to_resolved_through_the_ui(env, ui):
+    path, db, con = env
+    cycle(env)
+    before = total(con)
+    mock_sources.broken.add("nest_fields")
+    remediate(env)
+    detail = ui.get("/api/incidents/1").json()
+    assert detail["state"] == "AWAITING_APPROVAL" and "high-criticality" in detail["approval"]["reasons"][0]
+    assert "-SELECT * FROM source" in detail["approval"]["diff"] and any('"order"."id"' in line for line in detail["approval"]["diff"])
+    assert step(env) == []  # nothing deploys without a decision
+
+    assert decide(ui).status_code == 200
+    assert step(env) == [1]
+    assert states(db) == ["DETECTED", "IMPACT_ASSESSED", "REMEDIATING", "TESTED", "AWAITING_APPROVAL",
+                          "DEPLOYED", "RECOVERING", "VALIDATED", "RESOLVED"]
+    assert total(con) == before
+    version = db.execute("SELECT * FROM pipeline_versions WHERE pipeline = 'raw_orders' AND active").fetchone()
+    assert version["version"] == 2 and "approved by Asha" in version["created_by"]
+    assert set(cycle(env).values()) == {"success"}  # the API still sends the new shape, and it now works
+    assert ui.get("/api/overview").json()["pipelines"] == {"success": 50}
+
+
+def test_second_api_change_after_a_deployed_fix_is_fixed_too(env, ui):
+    _, db, _ = env
+    broken(env, "rename_field")
+    decide(ui)
+    step(env)
+    mock_sources.broken.clear()  # the API goes back to the old name, which the deployed SQL can't read
+    remediate(env)
+    assert db.execute("SELECT cause, state FROM incidents WHERE id = 2").fetchone()[:] == ("schema_change", "AWAITING_APPROVAL")
+    decide(ui, 2)
+    step(env)
+    assert set(cycle(env).values()) == {"success"}
+
+
+def test_rejected_fix_is_escalated_and_not_deployed(env, ui):
+    path, db, _ = env
+    broken(env, "rename_field")
+    before = (path / "pipelines" / "raw_payments.yaml").read_text()
+    decide(ui, decision="rejected")
+    step(env)
+    assert states(db)[-1] == "ESCALATED" and (path / "pipelines" / "raw_payments.yaml").read_text() == before
+    assert decide(ui).status_code == 409
+
+
+def test_failed_recovery_rolls_back_definition_data_and_history(env, ui, monkeypatch):
+    path, db, con = env
+    broken(env, "nest_fields")
+    file = path / "pipelines" / "raw_orders.yaml"
+    before, tables = file.read_text(), total(con)
+    decide(ui)
+    real = runner.run_pipeline
+
+    def fail_late(p, con, db, landing, replay=None):
+        if p["id"] == "revenue_daily":
+            con.execute("DROP TABLE marts.revenue_daily")
+            return 0, "failed", "boom", None
+        return real(p, con, db, landing, replay)
+
+    monkeypatch.setattr(runner, "run_pipeline", fail_late)
+    step(env)
+    assert states(db)[-4:] == ["DEPLOYED", "RECOVERING", "ROLLED_BACK", "ESCALATED"]
+    assert file.read_text() == before and total(con) == tables
+    assert db.execute("SELECT version FROM pipeline_versions WHERE pipeline = 'raw_orders' AND active").fetchall()[0][0] == 1
+    assert db.execute("SELECT status FROM runs WHERE pipeline = 'raw_orders' ORDER BY id DESC LIMIT 1").fetchone()[0] == "rolled_back"
+    assert "raw_orders" in runner.open_breakers(db)
+
+
+def test_crash_during_recovery_is_rolled_back_at_startup(env, ui, monkeypatch):
+    path, db, con = env
+    broken(env, "rename_field")
+    file = path / "pipelines" / "raw_payments.yaml"
+    before = file.read_text()
+    decide(ui)
+
+    def power_cut(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner, "run_pipeline", power_cut)
+    with pytest.raises(KeyboardInterrupt):
+        step(env)
+    assert file.read_text() != before and states(db)[-1] == "RECOVERING"
+    deploy.recover_interrupted(path / "pipelines", db)
+    assert file.read_text() == before and states(db)[-2:] == ["ROLLED_BACK", "ESCALATED"]
+
+
+def test_approval_goes_stale_if_source_or_pipeline_changes(env, ui):
+    path, db, _ = env
+    broken(env, "rename_field", "nest_fields")
+    ids = {r["root_pipeline"]: r["id"] for r in db.execute("SELECT * FROM incidents")}
+    mock_sources.broken.add("cents")  # payments breaks differently while the fix waits
+    cycle(env)
+    file = path / "pipelines" / "raw_orders.yaml"
+    file.write_text(file.read_text() + "# edited by hand\n")
+    for i in ids.values():
+        decide(ui, i)
+    step(env)
+    reason = {r: db.execute("SELECT detail_json FROM incident_events WHERE incident_id = ? AND to_state = 'ESCALATED'", (i,)).fetchone()[0]
+              for r, i in ids.items()}
+    assert "mean:amount" in reason["raw_payments"] and "was edited" in reason["raw_orders"]
+    assert "# edited by hand" in file.read_text()
+
+
+def test_recovery_leaves_pipelines_of_another_open_incident_paused(env, ui):
+    _, db, _ = env
+    broken(env, "rename_field", "nest_fields")
+    ids = {r["root_pipeline"]: r["id"] for r in db.execute("SELECT * FROM incidents")}
+
+    def recovered(i):
+        row = db.execute("SELECT detail_json FROM incident_events WHERE incident_id = ? AND to_state = 'RECOVERING'", (i,)).fetchone()
+        return json.loads(row[0])["pipelines"]
+
+    decide(ui, ids["raw_payments"])
+    step(env)
+    assert recovered(ids["raw_payments"]) == ["raw_payments", "stg_payments"]  # reconciliation also needs orders
+    decide(ui, ids["raw_orders"])
+    step(env)
+    assert "payment_reconciliation" in recovered(ids["raw_orders"])
+    assert runner.open_breakers(db) == {}
+
+
+def test_approval_policy(env):
+    pipelines = registry.load(env[0] / "pipelines")
+    mapping = 'SELECT source."s"."id" AS shipment_id, TRY_CAST(source.x AS DOUBLE) AS x FROM source'
+    assert deploy.approval_reasons("raw_shipments", mapping, 0.95, pipelines) == []
+    assert len(deploy.approval_reasons("raw_shipments", mapping, 0.5, pipelines)) == 1
+    for sql in [mapping + " WHERE x > 1", "SELECT 'made up' AS shipment_id FROM source", "SELECT DISTINCT a FROM source", "SELECT x / 100 AS x FROM source"]:
+        assert "more than rename" in deploy.approval_reasons("raw_shipments", sql, 0.95, pipelines)[0]
+    assert "stg_payments" in deploy.approval_reasons("raw_payments", mapping, 0.95, pipelines)[0]
+
+
+def test_low_risk_fix_deploys_without_a_human(env, monkeypatch):
+    _, db, _ = env
+    monkeypatch.setitem(mock_sources.BREAKS, "rename_carrier", ("shipments", lambda rs: [
+        {**{k: v for k, v in r.items() if k != "carrier"}, "carriers": r["carrier"]} for r in rs]))
+    broken(env, "rename_carrier")
+    assert states(db)[-5:] == ["TESTED", "DEPLOYED", "RECOVERING", "VALIDATED", "RESOLVED"]
+    assert db.execute("SELECT decided_by FROM approvals").fetchone()[0] == "policy"
+
+
+def test_decision_endpoint_refuses_bad_requests(env, ui):
+    broken(env, "rename_field")
+    assert decide(ui, headers={"Origin": "http://evil.example"}).status_code == 403
+    assert decide(ui, headers={"Host": "evil.example"}).status_code == 400
+    assert ui.post("/api/fixes/1/decision", json={"decision": "approved", "by": "  "}).status_code == 422
+    assert ui.post("/api/fixes/99/decision", json={"decision": "approved", "by": "Asha"}).status_code == 409
+    assert ui.get("/api/incidents/99").status_code == 404
+    assert "DataSentinel" in ui.get("/").text
+    assert decide(ui, headers={"Origin": "http://localhost"}).status_code == 200
+    assert decide(ui).status_code == 409  # one decision per fix

@@ -5,8 +5,11 @@ from pathlib import Path
 from . import connectors, detector, lineage, registry, store
 
 
-def run_pipeline(p: dict, con, db, landing_dir: Path) -> tuple[int, str, str | None, list[str] | None]:
-    """Returns (run_id, status, error, affected columns or None for the whole table)."""
+def run_pipeline(p: dict, con, db, landing_dir: Path, replay: str | None = None) -> tuple[int, str, str | None, list[str] | None]:
+    """Returns (run_id, status, error, affected columns or None for the whole table).
+
+    replay: an already landed batch to process instead of extracting a new one.
+    """
     run_id = db.execute(
         "INSERT INTO runs (pipeline, version, status, started_at) VALUES (?, ?, 'running', ?)",
         (p["id"], p["_version"], store.now()),
@@ -16,7 +19,7 @@ def run_pipeline(p: dict, con, db, landing_dir: Path) -> tuple[int, str, str | N
     try:
         con.execute("DROP VIEW IF EXISTS source")  # never let a pipeline read the previous pipeline's batch
         if p["source"]["type"] != "warehouse":
-            batch = connectors.extract(p["source"], landing_dir / p["id"] / str(run_id))
+            batch = replay or connectors.extract(p["source"], landing_dir / p["id"] / str(run_id))
             con.execute(f"CREATE TEMP VIEW source AS SELECT * FROM {connectors.sql_str(batch)}")
         con.execute(f"CREATE OR REPLACE TEMP TABLE _output AS {p['transform']}")
         observed, results = detector.check(con, db, p, "_output")

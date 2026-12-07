@@ -13,6 +13,19 @@ REQUIRED = {"id", "source", "target"}
 TARGET = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
 
 
+class Dumper(yaml.SafeDumper):
+    def ignore_aliases(self, data):  # write shared contract specs out in full, not as &id001 anchors
+        return True
+
+
+# multi-line SQL as readable YAML blocks
+Dumper.add_representer(str, lambda d, s: d.represent_scalar("tag:yaml.org,2002:str", s, style="|" if "\n" in s else None))
+
+
+def dump(definition: dict) -> str:
+    return yaml.dump(definition, Dumper=Dumper, sort_keys=False)
+
+
 def load(pipelines_dir) -> dict[str, dict]:
     """Return {pipeline_id: definition}. Raises ValueError on a bad definition, graphlib.CycleError on a cycle."""
     pipelines = {}
@@ -31,7 +44,7 @@ def load(pipelines_dir) -> dict[str, dict]:
             raise ValueError(f"{path.name}: warehouse pipelines need a transform")
         p.setdefault("transform", "SELECT * FROM source")
         p.setdefault("depends_on", [])
-        p["_yaml"] = text
+        p["_yaml"], p["_path"] = text, path
         pipelines[p["id"]] = p
 
     for p in pipelines.values():

@@ -13,7 +13,7 @@ and every pipeline downstream of it is paused. Fix it by rewriting the transform
 
 How to work:
 1. Read the incident, the pipeline and the schema diff you are given. Use query_sample to look at the data: \
-`quarantined` is the failed output, `last_good` is the last good output, and upstream tables keep their schema.table names. \
+`quarantined` is the failed data, `last_good` is the last good data, and upstream tables keep their schema.table names. \
 If the failed pipeline reads warehouse tables, the real cause may be upstream: check those tables too.
 2. Write a new transform: one DuckDB SELECT that makes the output match the pipeline's contract and checks again.
 3. Test it with run_sandbox. It runs your SQL and every downstream pipeline on copies of the data. \
@@ -37,7 +37,7 @@ def _fn(name, description, properties=None, required=()):
 PIPELINE = {"pipeline": {"type": "string", "description": "pipeline id"}}
 TOOLS = [
     _fn("get_pipeline", "A pipeline's definition: source, depends_on, target, contract, transform SQL.", PIPELINE, ["pipeline"]),
-    _fn("get_schema_diff", "Expected vs observed output schema of a pipeline's latest run.", PIPELINE, ["pipeline"]),
+    _fn("get_schema_diff", "Expected schema vs what the latest run saw (for a raw pipeline: the landed batch, read as `source`).", PIPELINE, ["pipeline"]),
     _fn("get_lineage", "Pipelines upstream or downstream of a pipeline.",
         {**PIPELINE, "direction": {"type": "string", "enum": ["upstream", "downstream"]}}, ["pipeline", "direction"]),
     _fn("get_run_history", "Recent runs of a pipeline with errors and failed checks.",

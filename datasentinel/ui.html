@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DataSentinel</title>
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#f5f6f4, #141816); --panel: light-dark(#fff, #1c211f); --line: light-dark(#d5dad6, #343c38);
+  --muted: light-dark(#56625c, #9daaa3); --accent: light-dark(#0b6b50, #6fd0ae); --on-accent: light-dark(#fff, #0d1a15);
+  --bad: light-dark(#a32b1e, #f09a8d); --warn: light-dark(#855300, #e6b65c); --add: light-dark(#e2f3ea, #173528); --del: light-dark(#fae5e2, #3d211d); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); }
+header { display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: baseline; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+h1 { font-size: 18px; margin: 0; } h2 { font-size: 20px; margin: 0 0 4px; } h3 { font-size: 15px; margin: 28px 0 8px; }
+.layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: calc(100vh - 56px); }
+nav { border-right: 1px solid var(--line); padding: 12px; } main { padding: 24px; max-width: 1000px; }
+nav button { display: block; width: 100%; text-align: left; padding: 10px 12px; margin-bottom: 4px; border: 1px solid transparent; background: none; }
+nav button[aria-current=true] { background: var(--panel); border-color: var(--line); }
+button, input { font: inherit; color: inherit; border-radius: 6px; } button { cursor: pointer; } button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.muted { color: var(--muted); } .small { font-size: 13px; } p { margin: 4px 0; overflow-wrap: anywhere; }
+.state { font-weight: 600; } .ok { color: var(--accent); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+pre { margin: 6px 0; padding: 12px; overflow: auto; max-height: 420px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: 13px/1.5 ui-monospace, monospace; }
+pre span { display: block; min-width: max-content; } .add { background: var(--add); } .del { background: var(--del); }
+form { padding: 16px; margin: 20px 0; background: var(--panel); border: 1px solid var(--warn); border-radius: 8px; }
+label { display: block; margin-top: 10px; } input { display: block; width: 100%; max-width: 480px; padding: 7px 10px; background: var(--bg); border: 1px solid var(--muted); }
+.actions { display: flex; gap: 8px; margin-top: 14px; } .actions button { padding: 8px 16px; background: none; border: 1px solid var(--muted); }
+.actions .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+ol, ul { margin: 0; padding-left: 22px; } li { overflow-wrap: anywhere; margin: 3px 0; } summary { cursor: pointer; }
+@media (max-width: 720px) { .layout { grid-template-columns: minmax(0, 1fr); min-height: 0; } nav { border-right: 0; border-bottom: 1px solid var(--line); } main { padding: 16px; } }
+</style>
+</head>
+<body>
+<header><h1>DataSentinel</h1><span id="health" class="muted" role="status"></span></header>
+<div class="layout"><nav aria-label="Incidents" id="list"></nav><main id="detail"></main></div>
+<script>
+// Everything shown here can contain source data or model output, so it only ever goes in as text, never as HTML.
+const $ = id => document.getElementById(id);
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(c => c !== null && c !== undefined));
+  return node;
+}
+const TONE = {RESOLVED: "ok", VALIDATED: "ok", ESCALATED: "bad", ROLLED_BACK: "bad", AWAITING_APPROVAL: "warn"};
+const label = s => s[0] + s.slice(1).toLowerCase().replaceAll("_", " ");
+const state = s => el("span", {className: "state " + (TONE[s] || "")}, label(s));
+const time = t => new Date(t).toLocaleString();
+const pretty = text => { try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text || ""; } };
+let selected = Number(location.hash.slice(1)) || null, shown = {};
+
+async function get(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.json();
+}
+function changed(key, data) {  // redraw only on change, so typing and scrolling are not interrupted
+  const text = JSON.stringify(data);
+  return shown[key] !== text && (shown[key] = text, true);
+}
+
+function drawList({incidents}) {
+  const focused = $("list").contains(document.activeElement);
+  $("list").replaceChildren(...incidents.map(i => {
+    const b = el("button", {type: "button", onclick: () => { selected = i.id; location.hash = i.id; shown = {}; refresh(); }},
+      el("div", {}, `#${i.id} ${i.root_pipeline}`), el("div", {className: "small"}, state(i.state)), el("div", {className: "small muted"}, time(i.created_at)));
+    b.setAttribute("aria-current", i.id === selected);
+    return b;
+  }));
+  if (focused) $("list").querySelector("[aria-current=true]")?.focus();
+}
+
+function approvalForm(i) {
+  const a = i.approval;
+  if (i.state !== "AWAITING_APPROVAL") return null;
+  if (a.decision) return el("p", {className: "warn"}, `${label(a.decision)} by ${a.decided_by}. Waiting for the worker to act on it.`);
+  const by = el("input", {required: true, maxLength: 100, autocomplete: "name"}), comment = el("input", {maxLength: 2000});
+  const error = el("p", {className: "bad"});
+  error.setAttribute("role", "alert");
+  const form = el("form", {},
+    el("strong", {}, "This fix needs your approval"), el("ul", {}, ...a.reasons.map(r => el("li", {}, r))),
+    el("label", {}, "Your name", by), el("label", {}, "Comment (optional)", comment),
+    el("div", {className: "actions"}, el("button", {className: "primary", value: "approved"}, "Approve and deploy"), el("button", {value: "rejected"}, "Reject")), error);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const buttons = form.querySelectorAll("button");
+    buttons.forEach(b => b.disabled = true);
+    try {
+      const r = await fetch(`/api/fixes/${a.fix_id}/decision`, {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({decision: e.submitter.value, by: by.value, comment: comment.value})});
+      if (!r.ok) throw new Error(r.status === 409 ? "This fix is no longer waiting for a decision." : `The decision was not saved (${r.status}). Check your name and try again.`);
+      refresh();
+    } catch (err) {
+      error.textContent = err.message;
+      buttons.forEach(b => b.disabled = false);
+    }
+  };
+  return form;
+}
+
+function diff(lines) {
+  return el("pre", {tabIndex: 0}, ...lines.slice(2).map(l => el("span", {className: l[0] === "+" ? "add" : l[0] === "-" ? "del" : "muted"}, l || " ")));
+}
+function attempt(f) {
+  const bad = f.sandbox.pipelines.filter(p => !p.passed).map(p => `${p.id}: ${p.failures.join("; ")}`);
+  return el("details", {}, el("summary", {}, `Attempt ${f.attempt} (${f.source}): `, el("span", {className: f.passed ? "ok" : "bad"},
+      f.passed ? `passed on ${f.sandbox.pipelines.length} pipelines` : "failed")),
+    ...[f.sandbox.error, ...bad].filter(Boolean).map(t => el("p", {className: "bad"}, t)), el("pre", {tabIndex: 0}, String(f.patch.transform)));
+}
+function eventLine(e) {
+  const d = e.detail || {};
+  const text = d.reason || d.note || (d.reasons || []).join("; ") || (d.approved_by ? `approved by ${d.approved_by}` : "") || (Array.isArray(d.pipelines) ? `re-running ${d.pipelines.length} pipelines` : "");
+  return el("li", {}, state(e.to_state), el("span", {className: "muted small"}, ` ${time(e.at)} `), text);
+}
+function section(title, ...content) { return content.length ? [el("h3", {}, title), ...content] : []; }
+
+function drawDetail(i) {
+  const paused = i.impact.pipelines;
+  $("detail").replaceChildren(...[
+    el("h2", {}, `#${i.id} ${i.root_pipeline}`),
+    el("p", {}, state(i.state), i.cause ? `, cause: ${label(i.cause)}` : "", i.confidence !== null ? `, confidence ${i.confidence}` : ""),
+    i.explanation ? el("p", {}, i.explanation) : null,
+    approvalForm(i),
+    ...(i.approval ? section("Proposed change", diff(i.approval.diff)) : []),
+    ...section("What failed", el("p", {}, i.reason)),
+    ...section("Impact", el("p", {}, `${paused.length} downstream pipelines, ${i.impact.columns_at_risk.length} columns at risk. Owners: ${i.impact.owners.join(", ")}`),
+      el("details", {}, el("summary", {}, "Show pipelines"), el("ul", {}, ...paused.map(p => el("li", {}, `${p.id} (${p.criticality}, ${p.owner})`))))),
+    ...section("Sandbox tests", ...i.fixes.map(attempt)),
+    ...section("Agent trace", ...i.steps.map(s => el("details", {}, el("summary", {}, `${s.step}. ${s.tool || "no tool call"}`),
+      s.reasoning ? el("p", {}, s.reasoning) : null, el("pre", {tabIndex: 0}, pretty(s.input_json)), el("pre", {tabIndex: 0}, pretty(s.output_json))))),
+    ...section("Timeline", el("ol", {}, ...i.events.map(eventLine))),
+  ].filter(Boolean));
+}
+
+async function refresh() {
+  try {
+    const o = await get("/api/overview");
+    const counts = Object.entries(o.pipelines).map(([s, n]) => `${n} ${s}`).join(", ");
+    const health = counts ? `Pipelines: ${counts}` : "No runs yet. Start the worker with: python -m datasentinel";
+    if ($("health").textContent !== health) $("health").textContent = health;
+    selected ??= o.incidents[0]?.id ?? null;
+    if (changed("list", [o.incidents, selected])) drawList(o);
+    const wanted = selected;
+    if (wanted === null) { if (changed("detail", null)) $("detail").replaceChildren(el("p", {className: "muted"}, "No incidents. Failures will show up here.")); return; }
+    const i = await get(`/api/incidents/${wanted}`);
+    if (wanted === selected && changed("detail", i)) drawDetail(i);
+  } catch (err) {
+    $("health").textContent = `Can't load the latest state (${err.message}). Retrying.`;
+  }
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

@@ -67,13 +67,17 @@ def get_pipeline(ctx, pipeline: str) -> dict:
 
 
 def get_schema_diff(ctx, pipeline: str) -> dict:
-    """Expected schema (contract, else last good run) vs the latest run's output schema."""
+    """Expected schema (contract, else last good run) vs what the latest run saw: the landed batch for a raw
+    pipeline (what its transform reads as `source`), the output for a warehouse pipeline."""
     p = _pipeline(ctx, pipeline)
     run = _latest_run(ctx, pipeline)
     snap = run and ctx.db.execute("SELECT schema_json FROM schema_snapshots WHERE run_id = ?", (run["id"],)).fetchone()
-    if not snap:
+    if run and run["batch_path"]:
+        observed = detector.schema(ctx.con, sql_str(run["batch_path"]))
+    elif snap:
+        observed = json.loads(snap[0])
+    else:
         return {"error": f"no schema recorded for {pipeline}'s latest run (it failed before producing output)"}
-    observed = json.loads(snap[0])
     columns = p.get("contract", {}).get("columns")
     if columns:
         expected = {c: spec["type"] for c, spec in columns.items()}
@@ -101,8 +105,8 @@ def get_run_history(ctx, pipeline: str, n: int = 5) -> list[dict]:
 
 
 def query_sample(ctx, sql: str) -> dict:
-    """Read-only SQL over copies: `quarantined` (the root's latest failed output), `last_good` (its last good output)
-    and every upstream table under its warehouse name. At most SAMPLE_LIMIT rows come back."""
+    """Read-only SQL over copies: `quarantined` and `last_good` (the root's latest failed and last good batch, or
+    output for a warehouse pipeline) and every upstream table under its warehouse name. At most SAMPLE_LIMIT rows come back."""
     try:
         statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
     except ParseError as e:
@@ -126,14 +130,13 @@ def _sample_tables(ctx) -> dict[str, str]:
     p = ctx.pipelines[ctx.root]
     existing = sandbox.existing_tables(ctx.con)
     tables = {t: t for pid in lineage.upstream(ctx.pipelines, ctx.root) if (t := ctx.pipelines[pid]["target"]) in existing}
-    if f"quarantine.{ctx.root}" in existing:
-        tables["quarantined"] = f"quarantine.{ctx.root}"
     if p["source"]["type"] != "warehouse":
-        good = _latest_run(ctx, ctx.root, "success")
-        if good and good["batch_path"]:
-            tables["last_good"] = sql_str(good["batch_path"])
-    elif p["target"] in existing:
-        tables["last_good"] = p["target"]
+        for name, status in (("quarantined", "failed"), ("last_good", "success")):
+            run = _latest_run(ctx, ctx.root, status)
+            if run and run["batch_path"]:
+                tables[name] = sql_str(run["batch_path"])
+    else:
+        tables |= {name: t for name, t in (("quarantined", f"quarantine.{ctx.root}"), ("last_good", p["target"])) if t in existing}
     return tables
 
 

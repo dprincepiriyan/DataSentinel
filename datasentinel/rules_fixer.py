@@ -15,7 +15,9 @@ def diagnose(incident: dict, is_raw: bool) -> str:
     error = incident["error"] or ""
     failed = {c["check"]: c for c in incident["failed_checks"]}
     if not error.startswith("quarantined:"):  # the pipeline crashed instead of failing a check
-        return "source_outage" if is_raw else "transform_error"
+        if not is_raw:
+            return "transform_error"
+        return "schema_change" if incident["has_batch"] else "source_outage"  # data arrived but no longer fits the SQL
     if "row_count" in failed and incident["rows"] == 0:
         return "source_outage" if is_raw else "volume_anomaly"
     if "schema" in failed:
