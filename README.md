@@ -12,6 +12,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 4 (done):** incidents, remediation tools, patch validation, a locked sandbox that tests a fix on the whole downstream chain, and a rule-based fixer as the baseline.
 - **Phase 5 (in progress):** an LLM remediation agent (tool-use loop, budgets, full trace) for a free local model through Ollama. The loop is tested with a scripted model; real-model runs are next.
 - **Phase 6 (done):** approval policy, incident UI, versioned deploys, recovery in one transaction, validation, and automatic rollback.
+- **Phase 7 (in progress):** 12 scenarios scored against the original data. The rules baseline gets 8/12 right, fixes 4 of the 8 fixable ones and makes no false fixes. Agent results are next.
 
 ![Approving a fix](docs/approval.png)
 
@@ -65,6 +66,15 @@ ollama pull qwen3:8b
 .venv/bin/python -m datasentinel --once --fixer rules   # rule-based baseline
 ```
 
-Any OpenAI-compatible endpoint works: set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. If no model is reachable, the rules fixer is used.
+Any OpenAI-compatible endpoint works: set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. If the model is not available, the rules fixer is used.
+
+### Evaluation
+
+```bash
+.venv/bin/python -m eval.run_eval --fixer rules
+.venv/bin/python -m eval.run_eval --fixer agent
+```
+
+[Run it on a free open model in Colab](https://colab.research.google.com/github/dprincepiriyan/DataSentinel/blob/main/eval/colab.ipynb) (pick a GPU runtime).
 
 The warehouse is `data/warehouse.duckdb` (schemas `raw`, `staging`, `marts`). Run history and pipeline versions are in `data/state.db`.

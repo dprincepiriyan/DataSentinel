@@ -1,0 +1,217 @@
+{
+ "fixer": "rules",
+ "results": [
+  {
+   "scenario": "rename_field",
+   "root": "raw_payments",
+   "fixable": true,
+   "outcome": "fixed",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "Map the new source schema back to the contract: amount <- source.\"total_amount\"",
+   "seconds": 0.1,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_payments\", \"transform\": \"SELECT source.\\\"payment_id\\\" AS \\\"payment_id\\\",\\n       source.\\\"order_id\\\" AS \\\"order_id\\\",\\n       source.\\\"total_amount\\\" AS \\\"amount\\\",\\n       source.\\\"currency\\\" AS \\\"currency\\\",\\n       source.\\\"method\\\" AS \\\"method\\\",\\n       source.\\\"status\\\" AS \\\"status\\\",\\n       source.\\\"paid_at\\\" AS \\\"paid_at\\\"\\nFROM source\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_payments\", \"passed\": true, \"rows\": 1409, \"failures\": []}, {\"id\": \"stg_payments\", \"passed\": true, \"rows\": 1409, \"failures\": []}, {\"id\": \"payment_reconciliation\", \"passed\": true, \"rows\": 1409, \"failures\": []}]}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ],
+   "steps": []
+  },
+  {
+   "scenario": "nest_fields",
+   "root": "raw_orders",
+   "fixable": true,
+   "outcome": "fixed",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "Map the new source schema back to the contract: order_id <- source.\"order\".\"id\"; customer_id <- source.\"order\".\"customer_id\"; status <- source.\"order\".\"status\"; currency <- source.\"order\".\"currency\"",
+   "seconds": 0.1,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_orders\", \"transform\": \"SELECT source.\\\"order\\\".\\\"id\\\" AS \\\"order_id\\\",\\n       source.\\\"order\\\".\\\"customer_id\\\" AS \\\"customer_id\\\",\\n       source.\\\"order\\\".\\\"status\\\" AS \\\"status\\\",\\n       source.\\\"order\\\".\\\"currency\\\" AS \\\"currency\\\",\\n       source.\\\"created_at\\\" AS \\\"created_at\\\"\\nFROM source\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"stg_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"fct_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"customer_360\", \"passed\": true, \"rows\": 200, \"failures\": []}, {\"id\": \"orders_by_status_apac\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_eu\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_latam\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_mea\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_na\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"payment_reconciliation\", \"passed\": true, \"rows\": 1409, \"failures\": []}, {\"id\": \"product_sales\", \"passed\": true, \"rows\": 40, \"failures\": []}, {\"id\": \"revenue_daily\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_apac\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_eu\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_latam\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_mea\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_na\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"top_products_apac\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_eu\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_latam\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_mea\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_na\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"customer_ltv_apac\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_eu\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_latam\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_mea\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_na\", \"passed\": true, \"rows\": 3, \"failures\": []}]}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ],
+   "steps": []
+  },
+  {
+   "scenario": "type_change",
+   "root": "raw_orders",
+   "fixable": true,
+   "outcome": "fixed",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "Map the new source schema back to the contract: created_at <- make_timestamp(source.\"created_at\" * 1000000)",
+   "seconds": 0.1,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_orders\", \"transform\": \"SELECT source.\\\"order_id\\\" AS \\\"order_id\\\",\\n       source.\\\"customer_id\\\" AS \\\"customer_id\\\",\\n       source.\\\"status\\\" AS \\\"status\\\",\\n       source.\\\"currency\\\" AS \\\"currency\\\",\\n       make_timestamp(source.\\\"created_at\\\" * 1000000) AS \\\"created_at\\\"\\nFROM source\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"stg_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"fct_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"customer_360\", \"passed\": true, \"rows\": 200, \"failures\": []}, {\"id\": \"orders_by_status_apac\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_eu\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_latam\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_mea\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_na\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"payment_reconciliation\", \"passed\": true, \"rows\": 1409, \"failures\": []}, {\"id\": \"product_sales\", \"passed\": true, \"rows\": 40, \"failures\": []}, {\"id\": \"revenue_daily\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_apac\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_eu\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_latam\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_mea\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_na\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"top_products_apac\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_eu\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_latam\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_mea\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_na\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"customer_ltv_apac\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_eu\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_latam\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_mea\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_na\", \"passed\": true, \"rows\": 3, \"failures\": []}]}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ],
+   "steps": []
+  },
+  {
+   "scenario": "cents",
+   "root": "raw_payments",
+   "fixable": true,
+   "outcome": "missed",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "cause_correct": true,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: quarantined: mean:amount: observed 2602043.1036, expected between 8673 and 7.806e+04 (median of last 1 good runs: 2.602e+04)",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "drop_column",
+   "root": "raw_order_items",
+   "fixable": false,
+   "outcome": "correctly escalated",
+   "final_state": "ESCALATED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "no replacement found for unit_price: quarantined: schema: removed unit_price",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "empty",
+   "root": "raw_shipments",
+   "fixable": false,
+   "outcome": "correctly escalated",
+   "final_state": "ESCALATED",
+   "cause": "source_outage",
+   "cause_correct": true,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed source_outage: quarantined: schema: removed carrier, delivered_at, order_id, shipment_id, shipped_at, warehouse; added json JSON | row_count: observed 0, expected >= 1 | volume: observed 0, expected between 596.5 and 2386 (median of last 1 good runs: 1193)",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "duplicates",
+   "root": "raw_orders",
+   "fixable": true,
+   "outcome": "missed",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "cause_correct": true,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: quarantined: unique:order_id: observed 150 duplicates, expected 0 duplicates",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "null_spike",
+   "root": "raw_orders",
+   "fixable": false,
+   "outcome": "correctly escalated",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "cause_correct": true,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: quarantined: not_null:customer_id: observed 300 nulls, expected 0 nulls",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "volume_drop",
+   "root": "raw_orders",
+   "fixable": false,
+   "outcome": "correctly escalated",
+   "final_state": "ESCALATED",
+   "cause": "volume_anomaly",
+   "cause_correct": true,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed volume_anomaly: quarantined: volume: observed 300, expected between 750 and 3000 (median of last 1 good runs: 1500)",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "bad_transform",
+   "root": "fct_orders",
+   "fixable": true,
+   "outcome": "missed",
+   "final_state": "ESCALATED",
+   "cause": "transform_error",
+   "cause_correct": true,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed transform_error: BinderException: Binder Error: Table \"i\" does not have a column named \"price\"\n\nCandidate bindings: : \"order_id\"\n\nLINE 2:        sum(i.quantity * i.price) AS amount_local,\n                                ^^^^^^^",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "two_changes",
+   "root": "raw_orders",
+   "fixable": true,
+   "outcome": "fixed",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "Map the new source schema back to the contract: order_id <- source.\"order\".\"id\"; customer_id <- source.\"order\".\"customer_id\"; status <- source.\"order\".\"status\"; currency <- source.\"order\".\"currency\"; created_at <- make_timestamp(source.\"created_at\" * 1000000)",
+   "seconds": 0.1,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_orders\", \"transform\": \"SELECT source.\\\"order\\\".\\\"id\\\" AS \\\"order_id\\\",\\n       source.\\\"order\\\".\\\"customer_id\\\" AS \\\"customer_id\\\",\\n       source.\\\"order\\\".\\\"status\\\" AS \\\"status\\\",\\n       source.\\\"order\\\".\\\"currency\\\" AS \\\"currency\\\",\\n       make_timestamp(source.\\\"created_at\\\" * 1000000) AS \\\"created_at\\\"\\nFROM source\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"stg_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"fct_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"customer_360\", \"passed\": true, \"rows\": 200, \"failures\": []}, {\"id\": \"orders_by_status_apac\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_eu\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_latam\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_mea\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_na\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"payment_reconciliation\", \"passed\": true, \"rows\": 1409, \"failures\": []}, {\"id\": \"product_sales\", \"passed\": true, \"rows\": 40, \"failures\": []}, {\"id\": \"revenue_daily\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_apac\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_eu\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_latam\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_mea\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_na\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"top_products_apac\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_eu\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_latam\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_mea\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_na\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"customer_ltv_apac\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_eu\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_latam\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_mea\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_na\", \"passed\": true, \"rows\": 3, \"failures\": []}]}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ],
+   "steps": []
+  },
+  {
+   "scenario": "currency_case",
+   "root": "fct_orders",
+   "fixable": true,
+   "outcome": "missed",
+   "final_state": "ESCALATED",
+   "cause": "volume_anomaly",
+   "cause_correct": false,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed volume_anomaly: quarantined: row_count: observed 0, expected >= 1 | volume: observed 0, expected between 750 and 3000 (median of last 1 good runs: 1500)",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  }
+ ]
+}

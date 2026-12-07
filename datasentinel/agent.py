@@ -115,9 +115,10 @@ def fix(ctx, chat=llm.chat) -> None:
         message, tokens = chat(messages, TOOLS)
         used += tokens
         calls = message.get("tool_calls") or []
+        thought = message.get("content") or message.get("reasoning")  # thinking models may put it in its own field
         messages.append({"role": "assistant", "content": message.get("content") or "", **({"tool_calls": calls} if calls else {})})
         if not calls:
-            _log(ctx, step, None, None, None, message.get("content"), tokens)
+            _log(ctx, step, None, None, None, thought, tokens)
             messages.append({"role": "user", "content": "Call a tool. Finish only with submit_fix or escalate."})
             continue
         for i, call in enumerate(calls):
@@ -130,7 +131,7 @@ def fix(ctx, chat=llm.chat) -> None:
                 result, ok = HANDLERS[name](ctx, **args), True
             except (tools.ToolError, TypeError, ValueError) as e:  # bad call: tell the model so it can correct itself
                 result, ok = {"error": str(e)}, False
-            _log(ctx, step, name, args, result, message.get("content"), tokens if i == 0 else 0)
+            _log(ctx, step, name, args, result, thought, tokens if i == 0 else 0)
             messages.append({"role": "tool", "tool_call_id": call.get("id", name), "content": _compact(result)})
             if ok and name in FINISH:
                 return

@@ -28,7 +28,10 @@ def chat(messages: list[dict], tools: list[dict]) -> tuple[dict, int]:
 
 
 def available() -> bool:
+    """The endpoint is up and actually has the model (a running Ollama may not have downloaded it)."""
     try:
-        return httpx.get(f"{BASE_URL}/models", headers={"Authorization": f"Bearer {API_KEY}"}, timeout=5).is_success
+        response = httpx.get(f"{BASE_URL}/models", headers={"Authorization": f"Bearer {API_KEY}"}, timeout=5)
+        response.raise_for_status()
     except httpx.HTTPError:
         return False
+    return any(m["id"] == MODEL or m["id"].endswith(f"/{MODEL}") for m in response.json().get("data") or [])

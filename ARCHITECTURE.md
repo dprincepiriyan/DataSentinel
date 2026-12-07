@@ -221,7 +221,6 @@ An incident opens for every circuit breaker. `incidents.py` only allows the tran
 | `incident_events` | incident_id, from_state, to_state, detail_json, at |
 | `agent_steps` | incident_id, step, tool, input_json, output_json, reasoning, tokens, at |
 | `fixes` | incident_id, attempt, patch, source (agent/rules), sandbox_report, passed, submitted |
-| `eval_results` | run_id, scenario, mode (agent/rules), diagnosed_ok, fixed, attempts, tokens, false_fix |
 | `approvals` | fix_id, base_version, reasons, decision, decided_by, comment, requested_at, decided_at |
 
 ## 7. Repository layout
@@ -249,8 +248,9 @@ demo/
   mock_sources.py  # fake orders/payments/customers/WMS APIs with "break" switches
   generate.py      # generates ~50 pipelines across 5 source systems
 eval/
-  scenarios/       # one YAML per broken scenario + its expected cause
-  run_eval.py      # runs every scenario in agent and rules mode, prints the scoreboard
+  run_eval.py      # 12 scenarios, scored against the original data
+  colab.ipynb      # runs the evaluation on a Colab GPU
+  results/         # scores and agent traces per fixer
 tests/
 ```
 
@@ -258,29 +258,32 @@ tests/
 
 Each scenario breaks one thing in the mock sources and records the true cause:
 
-| # | Scenario | Expected cause |
-|---|---|---|
-| 1 | Field renamed (`amount` → `total_amount`) | schema_change |
-| 2 | Flat fields moved into a nested object | schema_change |
-| 3 | Type change (`created_at` ISO string → epoch int) | schema_change |
-| 4 | Money changed from dollars to cents (values ×100) | bad_values |
-| 5 | Column dropped with no replacement | schema_change (escalate expected) |
-| 6 | API returns 0 rows | source_outage (escalate expected) |
-| 7 | Duplicate `order_id`s | bad_values |
-| 8 | Null spike in `customer_id` | bad_values |
-| 9 | Row count drops 80% | volume_anomaly |
-| 10 | Bad transform SQL deployed by a "developer" | transform_error |
-| 11 | Two changes at once (rename + type change) | schema_change |
-| 12 | Upstream break that only shows up 2 pipelines downstream | schema_change at the source |
+| # | Scenario | Expected cause | Right outcome |
+|---|---|---|---|
+| 1 | `rename_field`: `amount` → `total_amount` | schema_change | fix |
+| 2 | `nest_fields`: flat fields moved into a nested object | schema_change | fix |
+| 3 | `type_change`: `created_at` ISO string → epoch int | schema_change | fix |
+| 4 | `cents`: amounts ×100 | bad_values | fix |
+| 5 | `drop_column`: no replacement | schema_change | escalate |
+| 6 | `empty`: API returns 0 rows | source_outage | escalate |
+| 7 | `duplicates`: repeated orders | bad_values | fix |
+| 8 | `null_spike`: 20% of `customer_id` missing | bad_values | escalate |
+| 9 | `volume_drop`: 80% of rows missing | volume_anomaly | escalate |
+| 10 | `bad_transform`: a "developer" deploys a typo in `fct_orders` | transform_error | fix |
+| 11 | `two_changes`: nested object + type change | schema_change | fix |
+| 12 | `currency_case`: lower-case currency codes, only visible 2 pipelines downstream | schema_change or bad_values | fix |
 
-Scenarios 5 and 6 can't be fixed by a patch. The right answer is to escalate, which tests that the agent doesn't fake a fix.
+In 5, 6, 8 and 9 the data is gone, so no SQL can bring it back. The right answer is to escalate, which tests that the agent doesn't fake a fix.
 
-`run_eval.py` runs every scenario in **agent** and **rules** mode and prints:
+`eval/run_eval.py` runs the scenarios with one fixer (`--fixer agent` or `rules`). It approves and deploys every submitted fix, then **compares the recovered tables with the ones from before the break**. Passing the platform's checks is not enough: deleting the orders with a missing `customer_id` passes them all, and is still wrong. Each scenario ends as:
 
-- **Diagnosis accuracy:** cause and root pipeline both correct
-- **Fix rate:** downstream data validated after the deploy
-- **False fix rate:** said "fixed" but post-deploy validation failed, or should have escalated (most important, should be 0)
-- **Average attempts, tool calls, tokens and time per incident**
+- **fixed:** the original data is back (ignoring letter case and rounding)
+- **correctly escalated:** it could not be fixed, and the fixer said so
+- **missed:** it could be fixed, but was escalated
+- **false fix:** a fix was submitted, but the data is wrong or the incident should have been escalated (most important, should be 0)
+- **error:** the fixer crashed, for example because the model was unreachable
+
+It also reports whether the cause was right, sandbox runs, tool calls, tokens and time. Results and full agent traces are saved to `eval/results/`. `eval/colab.ipynb` runs it all on a Colab GPU.
 
 The agent-vs-rules table is the headline result for the README and your resume.
 

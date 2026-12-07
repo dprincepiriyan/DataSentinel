@@ -20,7 +20,7 @@ def main() -> int:
     parser.add_argument("--fixer", choices=["agent", "rules"], default="agent", help="who remediates incidents")
     args = parser.parse_args()
     if args.fixer == "agent" and not llm.available():
-        print(f"no model reachable at {llm.BASE_URL}; using the rules fixer", flush=True)
+        print(f"model {llm.MODEL} is not available at {llm.BASE_URL}; using the rules fixer", flush=True)
         args.fixer = "rules"
     fixer = agent.fix if args.fixer == "agent" else rules_fixer.fix
 

@@ -1,0 +1,151 @@
+"""Score a fixer on 12 broken-pipeline scenarios.
+
+    python -m eval.run_eval --fixer rules
+    python -m eval.run_eval --fixer agent --only rename_field nest_fields type_change
+
+Every submitted fix is approved and deployed, then the recovered tables are compared with the tables from before the
+break. Passing the checks is not enough: a "fix" that drops or distorts data counts as a false fix.
+"""
+import argparse
+import json
+import math
+import sys
+import tempfile
+import time
+from collections import Counter
+from pathlib import Path
+
+import duckdb
+from fastapi.testclient import TestClient
+
+from datasentinel import agent, connectors, deploy, incidents, lineage, llm, registry, rules_fixer, runner, store, tools
+from demo import generate, mock_sources
+
+BAD_SQL = ("fct_orders", "i.unit_price", "i.price")  # a "developer" deploys a typo
+SCENARIOS = {  # name: (source breaks, accepted causes, can a patch restore the data?)
+    "rename_field": (["rename_field"], {"schema_change"}, True),
+    "nest_fields": (["nest_fields"], {"schema_change"}, True),
+    "type_change": (["type_change"], {"schema_change"}, True),
+    "cents": (["cents"], {"bad_values"}, True),
+    "drop_column": (["drop_column"], {"schema_change"}, False),
+    "empty": (["empty"], {"source_outage"}, False),
+    "duplicates": (["duplicates"], {"bad_values"}, True),
+    "null_spike": (["null_spike"], {"bad_values"}, False),
+    "volume_drop": (["volume_drop"], {"volume_anomaly"}, False),
+    "bad_transform": ([], {"transform_error"}, True),
+    "two_changes": (["nest_fields", "type_change"], {"schema_change"}, True),
+    "currency_case": (["currency_case"], {"schema_change", "bad_values"}, True),  # new value format: both names are fair
+}
+
+
+def _tables(con, names: list[str], columns: dict | None = None) -> dict:
+    """{table: (columns, rows)}, rows in a stable order, text lower-cased (letter case is not what is being scored)."""
+    out = {}
+    for t in names:
+        cols = columns[t][0] if columns else [r[0] for r in con.execute(f"DESCRIBE {t}").fetchall()]
+        rows = con.execute(f"SELECT {', '.join(cols)} FROM {t}").fetchall()
+        rows = [tuple(v.lower() if isinstance(v, str) else v for v in row) for row in rows]
+        out[t] = cols, sorted(rows, key=lambda r: ([str(v) for v in r if not isinstance(v, float)], [v for v in r if isinstance(v, float)]))
+    return out
+
+
+def _same(a: dict, b: dict) -> bool:
+    def equal(x, y):
+        return math.isclose(x, y, rel_tol=1e-6, abs_tol=0.011) if isinstance(x, float) and isinstance(y, float) else x == y
+    return all(len(a[t][1]) == len(b[t][1]) and all(equal(x, y) for r, s in zip(a[t][1], b[t][1]) for x, y in zip(r, s)) for t in a)
+
+
+def run_scenario(name: str, fixer, source: str) -> dict:
+    breaks, causes, fixable = SCENARIOS[name]
+    connectors.http = TestClient(mock_sources.app)
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        generate.generate(d / "pipelines", d / "crm.duckdb", "http://mock")
+        db, con = store.connect(d / "state.db"), duckdb.connect(str(d / "warehouse.duckdb"))
+
+        def cycle():
+            pipelines = registry.load(d / "pipelines")
+            registry.sync_versions(db, pipelines)
+            runner.run_cycle(pipelines, con, db, d / "landing")
+            return pipelines
+
+        try:
+            mock_sources.broken.clear()
+            pipelines = cycle()
+            before = _tables(con, [p["target"] for p in pipelines.values()])
+            mock_sources.broken.update(breaks)
+            if name == "bad_transform":
+                pid, good, bad = BAD_SQL
+                file = d / "pipelines" / f"{pid}.yaml"
+                file.write_text(file.read_text().replace(good, bad))
+            pipelines = cycle()
+            incidents.sync(db)
+            started = time.time()
+            tools.remediate(db, con, pipelines, fixer, source)
+            seconds = time.time() - started
+            (inc,) = db.execute("SELECT * FROM incidents").fetchall()  # each scenario has exactly one root failure
+
+            deploy.step(d / "pipelines", con, db, d / "landing")
+            db.execute("UPDATE approvals SET decision = 'approved', decided_by = 'eval' WHERE decision IS NULL")
+            db.commit()
+            deploy.step(d / "pipelines", con, db, d / "landing")
+            state, submitted = incidents.state(db, inc["id"]), inc["state"] == "TESTED"
+            chain = [pipelines[pid]["target"] for pid in [inc["root_pipeline"], *lineage.downstream(pipelines, inc["root_pipeline"])]]
+            expected = {t: before[t] for t in chain}
+            restored = state == "RESOLVED" and _same(expected, _tables(con, chain, expected))
+            if "fixer crashed" in (inc["explanation"] or ""):
+                outcome = "error"  # the model or the platform broke: not a decision, so never a correct escalation
+            elif submitted:
+                outcome = "fixed" if fixable and restored else "false fix"
+            else:
+                outcome = "missed" if fixable else "correctly escalated"
+            steps = [dict(r) for r in db.execute("SELECT * FROM agent_steps ORDER BY rowid")]
+            return {
+                "scenario": name, "root": inc["root_pipeline"], "fixable": fixable, "outcome": outcome, "final_state": state,
+                "cause": inc["cause"], "cause_correct": inc["cause"] in causes, "explanation": inc["explanation"],
+                "seconds": round(seconds, 1), "tokens": sum(s["tokens"] or 0 for s in steps), "tool_calls": sum(s["tool"] is not None for s in steps),
+                "fixes": [dict(r) for r in db.execute("SELECT attempt, patch_json, sandbox_json, passed, submitted FROM fixes ORDER BY attempt")],
+                "steps": steps,
+            }
+        finally:
+            mock_sources.broken.clear()
+            con.close()
+            db.close()
+
+
+def summary(results: list[dict]) -> str:
+    n, count = len(results), Counter(r["outcome"] for r in results)
+    fixable = sum(r["fixable"] for r in results)
+    return "\n".join([
+        "| Scenario | Outcome | Cause given | Sandbox runs | Tool calls | Seconds |", "|---|---|---|---|---|---|",
+        *(f"| {r['scenario']} | {r['outcome']} | {r['cause'] or '-'} {'(correct)' if r['cause_correct'] else '(wrong)'} | {len(r['fixes'])} | {r['tool_calls']} | {r['seconds']} |" for r in results),
+        "", f"- Correct outcome: {count['fixed'] + count['correctly escalated']}/{n}",
+        f"- Fixed: {count['fixed']}/{fixable} fixable; correctly escalated: {count['correctly escalated']}/{n - fixable} unfixable",
+        f"- Correct cause: {sum(r['cause_correct'] for r in results)}/{n}",
+        f"- False fixes: {count['false fix']}; errors: {count['error']}",
+    ])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="run_eval")
+    parser.add_argument("--fixer", choices=["agent", "rules"], required=True)
+    parser.add_argument("--only", nargs="+", choices=list(SCENARIOS), default=list(SCENARIOS), metavar="SCENARIO")
+    parser.add_argument("--out", type=Path, help="JSON file for the results and full agent traces")
+    args = parser.parse_args()
+    if args.fixer == "agent" and not llm.available():
+        print(f"model {llm.MODEL} is not available at {llm.BASE_URL}")
+        return 1
+    name = llm.MODEL if args.fixer == "agent" else "rules"
+    out = args.out or Path("eval/results") / f"{name.replace(':', '-').replace('/', '-')}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    results = []
+    for scenario in args.only:
+        results.append(run_scenario(scenario, agent.fix if args.fixer == "agent" else rules_fixer.fix, args.fixer))
+        print(f"{scenario}: {results[-1]['outcome']} ({results[-1]['seconds']}s)", flush=True)
+        out.write_text(json.dumps({"fixer": name, "results": results}, indent=1))  # after each one, so a lost session keeps its results
+    print(f"\n## {name}\n\n{summary(results)}\n\nsaved to {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
