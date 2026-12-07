@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass, field
 
 import sqlglot
+import yaml
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
@@ -53,10 +54,16 @@ def get_incident(ctx) -> dict:
     inc = ctx.db.execute("SELECT * FROM incidents WHERE id = ?", (ctx.incident_id,)).fetchone()
     breaker = ctx.db.execute("SELECT * FROM breakers WHERE id = ?", (inc["breaker_id"],)).fetchone()
     run = _latest_run(ctx, ctx.root, "failed")
+    good = _latest_run(ctx, ctx.root, "success")
+    changed = bool(good) and good["version"] != run["version"]
+    before = changed and yaml.safe_load(ctx.db.execute(
+        "SELECT yaml FROM pipeline_versions WHERE pipeline = ? AND version = ?", (ctx.root, good["version"])).fetchone()[0])
     return {
         "incident_id": inc["id"], "state": inc["state"], "root_pipeline": ctx.root,
         "error": run["error"], "rows": run["rows"], "has_batch": bool(run["batch_path"]),
         "failed_checks": _failed_checks(ctx, run["id"]),
+        "definition_changed_since_last_good_run": changed,
+        **({"last_good_transform": before.get("transform", "SELECT * FROM source")} if before else {}),
         "impact": json.loads(breaker["impact_json"]),
     }
 
@@ -87,6 +94,13 @@ def get_schema_diff(ctx, pipeline: str) -> dict:
                WHERE r.pipeline = ? AND r.status = 'success' ORDER BY r.id DESC LIMIT 1""", (pipeline,)).fetchone()
         expected = json.loads(good[0]) if good else observed
     return {"expected": expected, "observed": observed, "diff": detector.diff_schema(expected, observed)}
+
+
+def get_profiles(ctx) -> dict:
+    """Column profiles of the root's last good and failed data, and of the tables a warehouse pipeline reads."""
+    tables = _sample_tables(ctx)
+    inputs = [ctx.pipelines[d]["target"] for d in ctx.pipelines[ctx.root]["depends_on"]]
+    return {name: detector.profile(ctx.con, tables[name]) for name in ["last_good", "quarantined", *inputs] if name in tables}
 
 
 def get_lineage(ctx, pipeline: str, direction: str = "downstream") -> dict:

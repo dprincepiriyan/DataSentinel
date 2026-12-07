@@ -1,6 +1,7 @@
-"""Score a fixer on 12 broken-pipeline scenarios.
+"""Score a fixer on broken-pipeline scenarios: 12 used to develop the agent, and 6 held out to check it generalises.
 
     python -m eval.run_eval --fixer rules
+    python -m eval.run_eval --fixer rules --held-out
     python -m eval.run_eval --fixer agent --only rename_field nest_fields type_change
 
 Every submitted fix is approved and deployed, then the recovered tables are compared with the tables from before the
@@ -36,6 +37,14 @@ SCENARIOS = {  # name: (source breaks, accepted causes, can a patch restore the 
     "two_changes": (["nest_fields", "type_change"], {"schema_change"}, True),
     "currency_case": (["currency_case"], {"schema_change", "bad_values"}, True),  # new value format: both names are fair
 }
+HELD_OUT = {  # never look at agent traces from these to improve the agent, or they stop measuring anything
+    "rename_two": (["rename_two"], {"schema_change"}, True),
+    "epoch_ms": (["epoch_ms"], {"schema_change"}, True),
+    "price_text": (["price_text"], {"schema_change"}, True),
+    "fx_inverted": (["fx_inverted"], {"bad_values"}, True),
+    "lost_links": (["lost_links"], {"bad_values"}, False),
+    "truncated": (["truncated"], {"volume_anomaly"}, False),
+}
 
 
 def _tables(con, names: list[str], columns: dict | None = None) -> dict:
@@ -56,7 +65,7 @@ def _same(a: dict, b: dict) -> bool:
 
 
 def run_scenario(name: str, fixer, source: str) -> dict:
-    breaks, causes, fixable = SCENARIOS[name]
+    breaks, causes, fixable = (SCENARIOS | HELD_OUT)[name]
     connectors.http = TestClient(mock_sources.app)
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -143,21 +152,23 @@ def summary(results: list[dict]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="run_eval")
     parser.add_argument("--fixer", choices=["agent", "rules"], required=True)
-    parser.add_argument("--only", nargs="+", choices=list(SCENARIOS), default=list(SCENARIOS), metavar="SCENARIO")
+    parser.add_argument("--only", nargs="+", choices=[*SCENARIOS, *HELD_OUT], metavar="SCENARIO")
+    parser.add_argument("--held-out", action="store_true", help="run the held-out scenarios instead of the 12 development ones")
     parser.add_argument("--out", type=Path, help="JSON file for the results and full agent traces")
     args = parser.parse_args()
     if args.fixer == "agent" and not llm.available():
         print(f"model {llm.MODEL} is not available at {llm.BASE_URL}")
         return 1
     name = llm.MODEL if args.fixer == "agent" else "rules"
-    out = args.out or Path("eval/results") / f"{name.replace(':', '-').replace('/', '-')}.json"
+    suffix = "-held-out" if args.held_out else ""
+    out = args.out or Path("eval/results") / f"{name.replace(':', '-').replace('/', '-')}{suffix}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     results = []
-    for scenario in args.only:
+    for scenario in args.only or (HELD_OUT if args.held_out else SCENARIOS):
         results.append(run_scenario(scenario, _agent if args.fixer == "agent" else rules_fixer.fix, args.fixer))
         print(f"{scenario}: {results[-1]['outcome']} ({results[-1]['seconds']}s)", flush=True)
         out.write_text(json.dumps({"fixer": name, "results": results}, indent=1))  # after each one, so a lost session keeps its results
-    print(f"\n## {name}\n\n{summary(results)}\n\nsaved to {out}")
+    print(f"\n## {name}{suffix}\n\n{summary(results)}\n\nsaved to {out}")
     return 0
 
 

@@ -42,6 +42,11 @@ def validate(patch: dict, root: str, pipelines: dict) -> dict:
         name = (func.name if isinstance(func, exp.Anonymous) else func.sql_name()).lower()
         if name in BLOCKED_FUNCTIONS or name.startswith("read_"):
             raise PatchError(f"function {name} is not allowed")
+    if p["source"]["type"] != "warehouse":  # raw data is the record of what happened: a fix may reshape it, never make it up
+        if any(isinstance(e, exp.Literal) for c in tree.find_all(exp.Coalesce) for e in [c.this, *c.expressions]):
+            raise PatchError("may not fill missing values with a made-up constant; if the data is missing, escalate")
+        if any(not e.is_star and not e.find(exp.Column) for s in tree.find_all(exp.Select) for e in s.expressions):
+            raise PatchError("every output column must come from the source, not from a constant; if the data is missing, escalate")
     try:
         registry.check_reads(sql, p, pipelines)
     except ValueError as e:

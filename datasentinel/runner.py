@@ -17,6 +17,7 @@ def run_pipeline(p: dict, con, db, landing_dir: Path, replay: str | None = None)
     db.commit()
     batch = rows = error = affected = None
     try:
+        con.execute("SET TimeZone = 'UTC'")  # date conversions must not depend on where the platform runs
         con.execute("DROP VIEW IF EXISTS source")  # never let a pipeline read the previous pipeline's batch
         if p["source"]["type"] != "warehouse":
             batch = replay or connectors.extract(p["source"], landing_dir / p["id"] / str(run_id))

@@ -30,6 +30,15 @@ contract:
     region:
       type: VARCHAR
       not_null: true
+    status:
+      type: VARCHAR
+      not_null: true
+    currency:
+      type: VARCHAR
+      not_null: true
+    created_at:
+      type: TIMESTAMP
+      not_null: true
     amount_local:
       type: DOUBLE
       not_null: true

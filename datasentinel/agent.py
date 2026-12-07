@@ -6,7 +6,7 @@ import time
 from . import llm, store, tools
 
 MAX_STEPS = 15          # model calls
-MAX_SANDBOX_RUNS = 4
+MAX_SANDBOX_RUNS = 6
 MAX_TOKENS = 80_000
 MAX_SECONDS = 900        # the worker waits while the agent thinks
 MAX_RESULT_CHARS = 4000  # keep tool results small: small local models have small context windows
@@ -15,12 +15,15 @@ SYSTEM = """You are a data reliability engineer. A data pipeline failed its qual
 and every pipeline downstream of it is paused. Fix it by rewriting the transform SQL of the failed pipeline, or escalate.
 
 How to work:
-1. Read the incident, the pipeline and the schema diff you are given. Use query_sample to look at the data: \
+1. Read the incident, the pipeline, the schema diff and the column profiles you are given. Compare `last_good` with \
+`quarantined` column by column: the size of a change usually shows what happened. Use query_sample to look closer: \
 `quarantined` is the failed data, `last_good` is the last good data, and upstream tables keep their schema.table names. \
 If the failed pipeline reads warehouse tables, the real cause may be upstream: check those tables too.
-2. Write a new transform: one DuckDB SELECT that makes the output match the pipeline's contract and checks again.
+2. Write a new transform: one DuckDB SELECT that makes the output match the contract and look like `last_good` again. \
+Start from the last SQL that worked, change as little as possible and keep all its output columns.
 3. Test it with run_sandbox. It runs your SQL and every downstream pipeline on copies of the data. \
-If it fails, read the failures, correct the SQL and try again.
+If it fails, even in a downstream pipeline, your output is still wrong: read the failures, compare your output with \
+`last_good`, correct the SQL and try again.
 4. As soon as an attempt passes, use the submit_fix tool with that attempt number. If it cannot be fixed, use the escalate tool.
 
 Rules:
@@ -28,7 +31,7 @@ Rules:
 - A raw pipeline reads its landed batch as `source`. Nested JSON objects are STRUCTs: use source."order"."id".
 - A warehouse pipeline may only read the tables it already reads.
 - Never invent or guess data. If needed data is missing (empty source, column removed with no replacement, outage), escalate.
-- Never delete records just to make a check pass: that loses real data. Removing exact duplicates is fine.
+- Never delete records to make a check pass: that loses real data, and the sandbox refuses it. Removing exact duplicates is fine.
 - Every reply must be a tool call. Text is not read by anyone.
 
 Causes:
@@ -36,7 +39,7 @@ Causes:
 - source_outage: the source returned an error or nothing at all
 - bad_values: the structure is the same but values are wrong (units, format, missing, duplicated)
 - volume_anomaly: far fewer or far more rows than normal
-- transform_error: the source is fine, the pipeline's own SQL is wrong"""
+- transform_error: the pipeline's own SQL was changed and is wrong (only if definition_changed_since_last_good_run is true)"""
 
 
 def _fn(name, description, properties=None, required=()):
@@ -72,15 +75,37 @@ def _submit_fix(ctx, attempt, cause, confidence, explanation):
     row = ctx.db.execute("SELECT patch_json, passed FROM fixes WHERE incident_id = ? AND attempt = ?",
                          (ctx.incident_id, int(attempt))).fetchone()
     if not row or not row["passed"]:
-        raise tools.ToolError(f"attempt {attempt} did not pass run_sandbox; submit a passing attempt")
+        passed = [r[0] for r in ctx.db.execute("SELECT attempt FROM fixes WHERE incident_id = ? AND passed", (ctx.incident_id,))]
+        if passed:
+            todo = f"submit attempt {passed[-1]}, which passed"
+        else:
+            todo = "no attempt has passed yet: " + ("escalate" if _exhausted(ctx) else "correct the SQL and call run_sandbox again, or escalate")
+        raise tools.ToolError(f"attempt {attempt} did not pass run_sandbox, so it can't be submitted, whatever the reason; {todo}")
     return tools.submit_fix(ctx, json.loads(row["patch_json"]), cause, confidence, explanation)
 
 
+def _runs(ctx) -> tuple[int, int]:
+    """(sandbox runs so far, how many passed)"""
+    return tuple(ctx.db.execute("SELECT count(*), coalesce(sum(passed), 0) FROM fixes WHERE incident_id = ?", (ctx.incident_id,)).fetchone())
+
+
+def _exhausted(ctx) -> bool:
+    runs, passed = _runs(ctx)
+    return runs >= MAX_SANDBOX_RUNS and not passed
+
+
 def _run_sandbox(ctx, transform):
-    runs = ctx.db.execute("SELECT count(*) FROM fixes WHERE incident_id = ?", (ctx.incident_id,)).fetchone()[0]
-    if runs >= MAX_SANDBOX_RUNS:
+    if _runs(ctx)[0] >= MAX_SANDBOX_RUNS:
         raise tools.ToolError(f"sandbox budget of {MAX_SANDBOX_RUNS} runs used up: submit a passing attempt or escalate")
-    return tools.run_sandbox(ctx, {"pipeline": ctx.root, "transform": transform})
+    report = tools.run_sandbox(ctx, {"pipeline": ctx.root, "transform": transform})
+    attempt, tested = report["attempt"], report["pipelines"]
+    if report["passed"]:
+        return {"attempt": attempt, "passed": True, "pipelines_tested": len(tested), "next": f"call submit_fix with attempt {attempt}"}
+    # the failure first and nothing else: a long list of healthy pipelines hides it from a small model
+    failed = next((p for p in tested if not p["passed"]), None)
+    return {"attempt": attempt, "passed": False, "runs_left": MAX_SANDBOX_RUNS - attempt,
+            **({"failed_pipeline": failed["id"], "failures": failed["failures"]} if failed else {"error": report["error"]}),
+            **({"your_output": tested[0]["profile"]} if tested and "profile" in tested[0] else {})}
 
 
 HANDLERS = {
@@ -121,7 +146,7 @@ def _briefing(ctx) -> str:
     incident["impact"] = {"paused_pipelines": [p["id"] for p in impact["pipelines"]],
                           "columns_at_risk": len(impact["columns_at_risk"]), "owners": impact["owners"]}
     parts = [f"Incident: {_compact(incident)}", f"Failed pipeline: {_compact(tools.get_pipeline(ctx, ctx.root))}",
-             f"Schema diff: {_compact(tools.get_schema_diff(ctx, ctx.root))}"]
+             f"Schema diff: {_compact(tools.get_schema_diff(ctx, ctx.root))}", f"Column profiles: {_compact(tools.get_profiles(ctx))}"]
     return "\n\n".join(parts)
 
 
@@ -138,7 +163,8 @@ def fix(ctx, chat=llm.chat) -> None:
     used, step, started = 0, 0, time.monotonic()
     while step < MAX_STEPS and used < MAX_TOKENS and time.monotonic() - started < MAX_SECONDS:
         step += 1
-        message, tokens = chat(messages, TOOLS)
+        # nothing left to test and nothing to submit: escalating is the only useful move, so offer only that
+        message, tokens = chat(messages, [t for t in TOOLS if not _exhausted(ctx) or t["function"]["name"] == "escalate"])
         used += tokens
         calls = message.get("tool_calls") or _text_call(message.get("content"))
         thought = message.get("content") or message.get("reasoning")  # thinking models may put it in its own field

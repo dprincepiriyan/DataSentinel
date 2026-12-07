@@ -12,7 +12,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 4 (done):** incidents, remediation tools, patch validation, a locked sandbox that tests a fix on the whole downstream chain, and a rule-based fixer as the baseline.
 - **Phase 5 (in progress):** an LLM remediation agent (tool-use loop, budgets, full trace) for a free local model through Ollama. The loop is tested with a scripted model; real-model runs are next.
 - **Phase 6 (done):** approval policy, incident UI, versioned deploys, recovery in one transaction, validation, and automatic rollback.
-- **Phase 7 (in progress):** 12 scenarios scored against the original data. The rules baseline gets 8/12 right, fixes 4 of the 8 fixable ones and makes no false fixes. Agent results are next.
+- **Phase 7 (in progress):** 12 scenarios scored against the original data. The rules baseline gets 8/12 right, fixes 4 of the 8 fixable ones and makes no false fixes. First full agent run (`qwen3:8b`): 7/12 right, 4 of 8 fixed, 1 false fix. It was then given better evidence and stricter guardrails; the re-run, including 6 held-out scenarios, is next.
 
 ![Approving a fix](docs/approval.png)
 
@@ -73,6 +73,7 @@ Any OpenAI-compatible endpoint works: set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_A
 ```bash
 .venv/bin/python -m eval.run_eval --fixer rules
 .venv/bin/python -m eval.run_eval --fixer agent
+.venv/bin/python -m eval.run_eval --fixer agent --held-out   # 6 scenarios never used to tune the agent
 ```
 
 [Run it on a free open model in Colab](https://colab.research.google.com/github/dprincepiriyan/DataSentinel/blob/main/eval/colab.ipynb) (pick a GPU runtime).

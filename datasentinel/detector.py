@@ -1,10 +1,12 @@
 """Schema drift and data quality checks on a pipeline's output, run before it is loaded."""
 import json
+from datetime import datetime, timezone
 from statistics import median
 
 HISTORY = 7                 # good runs to compare against
 VOLUME_BAND = (0.5, 2.0)    # allowed row count ratio vs the median of history
 MEAN_BAND = (1 / 3, 3.0)    # allowed mean ratio vs the median of history
+MAX_DATE_SHIFT = 366 * 86400  # seconds the average date may move vs the median of history
 NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "FLOAT", "DOUBLE", "DECIMAL")
 
 
@@ -38,6 +40,8 @@ def diff_schema(expected: dict, observed: dict) -> dict:
 
 def describe(result: dict) -> str:
     """One readable line for a failed check."""
+    if result["check"].startswith("mean_date:"):
+        return f"{result['check']}: observed {_day(result['observed'])}, expected {result['expected']}"
     if result["check"] != "schema":
         return f"{result['check']}: observed {result['observed']}, expected {result['expected']}"
     d = json.loads(result["observed"])
@@ -65,6 +69,35 @@ def _drift(db, pipeline, check, value, band) -> dict:
     low, high = base * band[0], base * band[1]
     return {"check": check, "passed": low <= value <= high, "observed": round(value, 4),
             "expected": f"between {low:.4g} and {high:.4g} (median of last {len(past)} good runs: {base:.4g})"}
+
+
+def _date_drift(db, pipeline, check, value) -> dict:
+    past = _history(db, pipeline, check)
+    if value is None or not past:
+        return {"check": check, "passed": True, "observed": value, "expected": "no history yet"}
+    return {"check": check, "passed": abs(value - median(past)) <= MAX_DATE_SHIFT, "observed": value,
+            "expected": f"within a year of {_day(median(past))}, the usual average"}
+
+
+def _day(epoch: float) -> str:
+    return str(datetime.fromtimestamp(epoch, timezone.utc).date()) if abs(epoch) < 2e11 else f"{epoch:.4g} seconds since 1970"
+
+
+def profile(con, table: str) -> dict:
+    """What each column holds: nulls, then all values if there are few, otherwise the range (and average for numbers)."""
+    out = {}
+    for col, typ in schema(con, table).items():
+        q = ".".join(map(ident, col.split(".")))
+        nulls, distinct = con.execute(f"SELECT count(*) - count({q}), count(DISTINCT {q}) FROM {table}").fetchone()
+        if distinct <= 8:
+            stats = {"values": [str(r[0]) for r in con.execute(f"SELECT DISTINCT {q} AS v FROM {table} WHERE {q} IS NOT NULL ORDER BY v").fetchall()]}
+        else:
+            low, high = con.execute(f"SELECT min({q}), max({q}) FROM {table}").fetchone()
+            stats = {"min": str(low), "max": str(high)}
+            if typ.startswith(NUMERIC):
+                stats["avg"] = f"{con.execute(f'SELECT avg({q}) FROM {table}').fetchone()[0]:.6g}"
+        out[col] = {"type": typ, **({"nulls": nulls} if nulls else {}), **stats}
+    return out
 
 
 def _count(con, table, where, params=()) -> int:
@@ -119,6 +152,9 @@ def check(con, db, p: dict, table: str) -> tuple[dict, list[dict]]:
         if spec["type"].startswith(NUMERIC):
             mean = con.execute(f"SELECT avg({q}) FROM {table}").fetchone()[0]
             results.append(_drift(db, p["id"], f"mean:{col}", mean, MEAN_BAND))
+        elif spec["type"] in ("TIMESTAMP", "DATE"):
+            mean = con.execute(f"SELECT avg(epoch({q})) FROM {table}").fetchone()[0]
+            results.append(_date_drift(db, p["id"], f"mean_date:{col}", mean))
     return observed, results
 
 
@@ -129,7 +165,7 @@ def affected_columns(failed: list[dict]) -> list[str] | None:
         if r["check"] == "schema":
             d = json.loads(r["observed"])
             columns |= set(d["removed"]) | set(d["type_changed"])
-        elif r["check"].split(":")[0] in ("not_null", "min", "max", "accepted", "mean"):
+        elif r["check"].split(":")[0] in ("not_null", "min", "max", "accepted", "mean", "mean_date"):
             columns.add(r["check"].split(":", 1)[1])
         else:  # row_count, volume, unique: duplicates or missing rows skew every column
             return None

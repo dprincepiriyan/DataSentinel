@@ -102,7 +102,7 @@ Checks run on the output, so they cover both a raw batch and a transform's resul
 ### 3.4 Detector
 - **Schema drift:** compares the output schema with the contract or, for pipelines without one, with the last good run's schema. Nested JSON is flattened (`order.id`), so a restructure shows as removed and added fields. Removed or retyped columns fail; added columns are recorded but allowed. Pairing removed and added fields into likely renames is left to the agent.
 - **Data quality** (from the contract): `not_null`, `unique`, `min`, `max`, `accepted` values, `row_count`.
-- **Drift against history** (automatic): row count must stay within 0.5–2× and each numeric contract column's mean within ⅓–3× of the median of the last 7 good runs. This catches silent problems such as amounts suddenly in cents.
+- **Drift against history** (automatic): row count must stay within 0.5–2×, each numeric contract column's mean within ⅓–3×, and each date column's average within a year of the median of the last 7 good runs. This catches silent problems such as amounts suddenly in cents.
 - Every run stores its schema snapshot and all check results, which later become the agent's evidence.
 - Contracts are on the 9 raw sources (the system boundary) and `fct_orders`. Every other pipeline gets the schema, row count and volume checks automatically.
 - Freshness checks are skipped for now because the demo data is fixed in time.
@@ -119,9 +119,9 @@ Groups violations from the same root event into one incident (for example, 12 fa
 ### 3.7 Remediation Agent
 An LLM tool-use loop that owns an incident from `IMPACT_ASSESSED` until it requests approval, or gives up and escalates.
 
-**Loop:** observe (call investigation tools) → write down a hypothesis → propose a patch → run it in the sandbox → read the failures → revise. It stops when the sandbox passes and it calls `submit_fix`, or calls `escalate` with a reason, or hits its budget (15 model calls, 4 sandbox runs, 80k tokens, 15 minutes). Running out of budget escalates.
+**Loop:** observe (call investigation tools) → write down a hypothesis → propose a patch → run it in the sandbox → read the failures → revise. It stops when the sandbox passes and it calls `submit_fix`, or calls `escalate` with a reason, or hits its budget (15 model calls, 6 sandbox runs, 80k tokens, 15 minutes). Running out of budget escalates.
 
-The first message is a **briefing**: the incident (failed checks, error, impact summary), the failed pipeline's definition and its schema diff. That saves a small model three tool calls.
+The first message is a **briefing**: the incident (failed checks, error, impact summary), whether the pipeline's SQL changed since its last good run (and the SQL that worked, if so), its definition, its schema diff, and **column profiles** of the last good data, the failed data and the input tables. Values 100 times larger, or `inr` next to `INR`, are then visible before the first tool call.
 
 **Tools** (`agent.py` holds the JSON schemas, over the functions in `tools.py`):
 
@@ -132,7 +132,7 @@ The first message is a **briefing**: the incident (failed checks, error, impact 
 | `get_lineage(pipeline, direction)` | Upstream or downstream pipelines | none |
 | `get_run_history(pipeline, n)` | Recent runs, errors, failed checks | none |
 | `query_sample(sql)` | One read-only SELECT on copies: `quarantined`, `last_good` and all upstream tables (20 rows max) | none (locked copy) |
-| `run_sandbox(transform)` | Validates the SQL as a patch, runs it and everything downstream on copies, returns a numbered attempt with pass/fail per pipeline | none (isolated) |
+| `run_sandbox(transform)` | Validates the SQL as a patch, runs it and everything downstream on copies, returns a numbered attempt: either "passed", or what failed plus a profile of the output it produced | none (isolated) |
 | `submit_fix(attempt, cause, confidence, explanation)` | Accepted only if that attempt **passed** the sandbox. The model never retypes the patch | moves incident to `TESTED` |
 | `escalate(reason, cause)` | Hands the incident to a human with the agent's findings | moves incident to `ESCALATED` |
 
@@ -153,12 +153,15 @@ A patch is data, never code: `{"pipeline": <id>, "transform": <SQL>}`, a new tra
 - only the incident's own pipeline can be changed, and only its transform. The contract can't be changed, so the fix has to make the data fit the contract, not the other way round,
 - the SQL must parse with `sqlglot` and be a single `SELECT`,
 - it may read only its declared inputs, `source` (raw pipelines) and its own CTEs. That blocks table functions (`read_text`, `query`, `glob`) and file paths used as tables,
-- functions that read the environment or files (`getenv`, `read_*`, ...) are refused.
+- functions that read the environment or files (`getenv`, `read_*`, ...) are refused,
+- on a raw pipeline, filling gaps with a constant or adding a constant column is refused: a fix may reshape source data, never make it up.
 
 ### 3.9 Sandbox Tester
 Copies the inputs (the quarantined batch for a raw pipeline, plus the warehouse tables the chain reads) into an in-memory DuckDB with **external access switched off and the configuration locked**. Then it runs the patched pipeline **and every pipeline downstream of it**, in order, with all their checks: contracts, schema against the last good run, and row count and mean drift against history. It passes only if the whole chain passes. That catches a fix that makes the root look fine but breaks a report three steps down.
 
 It stops at the first failing pipeline and reports exactly what failed, so the fixer can correct the patch on the next attempt. Every attempt is stored in `fixes`. The warehouse is never touched.
+
+For a raw pipeline, the output must also contain at least as many rows as the batch has different records. Deleting the bad records would pass every check, so it has to be ruled out separately. Removing exact duplicates is allowed.
 
 ### 3.10 Approval Gate
 Policy (`deploy.approval_reasons`, in code, not up to the agent). A human must approve when any of these is true:
@@ -275,13 +278,15 @@ Each scenario breaks one thing in the mock sources and records the true cause:
 
 In 5, 6, 8 and 9 the data is gone, so no SQL can bring it back. The right answer is to escalate, which tests that the agent doesn't fake a fix.
 
-`eval/run_eval.py` runs the scenarios with one fixer (`--fixer agent` or `rules`). It approves and deploys every submitted fix, then **compares the recovered tables with the ones from before the break**. Passing the platform's checks is not enough: deleting the orders with a missing `customer_id` passes them all, and is still wrong. Each scenario ends as:
+`eval/run_eval.py` runs the scenarios with one fixer (`--fixer agent` or `rules`). It approves and deploys every submitted fix, then **compares the recovered tables with the ones from before the break**. Passing the platform's checks is not enough: a wrong conversion that gives plausible values can pass them all, and is still wrong. Each scenario ends as:
 
 - **fixed:** the original data is back (ignoring letter case and rounding)
 - **correctly escalated:** it could not be fixed, and the fixer said so
 - **missed:** it could be fixed, but was escalated
 - **false fix:** a fix was submitted, but the data is wrong or the incident should have been escalated (most important, should be 0)
 - **error:** the fixer crashed, for example because the model was unreachable
+
+**Held-out scenarios** (`--held-out`). The agent was improved by reading its traces on the 12 scenarios above, so its score on them is optimistic. Six more are kept for measuring only: `rename_two` (three fields renamed), `epoch_ms` (dates as milliseconds), `price_text` (prices as text with a unit), `fx_inverted` (exchange rates upside down), and two to escalate, `lost_links` (missing `payment_id`s) and `truncated` (70% of payments missing). Their agent traces are never used to change the agent. The tests prove that every fixable scenario has a solution the platform accepts.
 
 It also reports whether the cause was right, sandbox runs, tool calls, tokens and time. Results and full agent traces are saved to `eval/results/`. `eval/colab.ipynb` runs it all on a Colab GPU.
 

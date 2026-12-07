@@ -43,7 +43,8 @@ CONTRACTS = {  # pipeline id: expected columns (DuckDB types) and rules; checked
                       "reorder_point": {"type": "BIGINT", "not_null": True, "min": 0}},
     "raw_shipments": {"shipment_id": KEY, "order_id": REF, "warehouse": REF, "carrier": TEXT, "shipped_at": TS,
                       "delivered_at": {"type": "TIMESTAMP"}},
-    "fct_orders": {"order_id": KEY, "customer_id": REF, "region": REF, "amount_local": MONEY, "amount_usd": MONEY},
+    "fct_orders": {"order_id": KEY, "customer_id": REF, "region": REF, "status": REF, "currency": REF, "created_at": TS,
+                   "amount_local": MONEY, "amount_usd": MONEY},
 }
 
 STAGING = {  # name: select list; every staging model dedupes or casts its raw table

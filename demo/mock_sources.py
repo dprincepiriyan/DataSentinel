@@ -103,6 +103,15 @@ BREAKS = {  # name: (resource, records -> broken records); each mimics a real up
     "null_spike": ("orders", lambda rs: [{**r, "customer_id": None} if i % 5 == 0 else r for i, r in enumerate(rs)]),
     "volume_drop": ("orders", lambda rs: rs[: len(rs) // 5]),
     "currency_case": ("orders", lambda rs: [{**r, "currency": r["currency"].lower()} for r in rs]),  # only shows up downstream
+    # held out: only for the final evaluation, never for tuning the fixers
+    "rename_two": ("products", lambda rs: [{"product_id": r["product_id"], "title": r["name"], "product_category": r["category"],
+                                            "price_usd": r["unit_price_usd"]} for r in rs]),
+    "epoch_ms": ("shipments", lambda rs: [{**r, **{k: r[k] and int(datetime.fromisoformat(r[k]).replace(tzinfo=timezone.utc).timestamp() * 1000)
+                                                   for k in ("shipped_at", "delivered_at")}} for r in rs]),
+    "price_text": ("order_items", lambda rs: [{**r, "unit_price": f"{r['unit_price']:.2f} LCY"} for r in rs]),
+    "fx_inverted": ("fx_rates", lambda rs: [{**r, "rate_to_usd": 1 / r["rate_to_usd"]} for r in rs]),
+    "lost_links": ("refunds", lambda rs: [{**r, "payment_id": None} if i % 3 == 0 else r for i, r in enumerate(rs)]),
+    "truncated": ("payments", lambda rs: rs[: len(rs) * 3 // 10]),
 }
 broken: set[str] = set()
 

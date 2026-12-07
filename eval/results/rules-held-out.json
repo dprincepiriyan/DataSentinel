@@ -1,0 +1,111 @@
+{
+ "fixer": "rules",
+ "results": [
+  {
+   "scenario": "rename_two",
+   "root": "raw_products",
+   "fixable": true,
+   "outcome": "missed",
+   "final_state": "ESCALATED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "no replacement found for name: quarantined: schema: removed category, name, unit_price_usd; added price_usd DOUBLE, product_category VARCHAR, title VARCHAR",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "epoch_ms",
+   "root": "raw_shipments",
+   "fixable": true,
+   "outcome": "missed",
+   "final_state": "ESCALATED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "rules patch failed in the sandbox at raw_shipments: mean_date:shipped_at: observed 1.795e+12 seconds since 1970, expected within a year of 2026-11-17, the usual average; mean_date:delivered_at: observed 1.795e+12 seconds since 1970, expected within a year of 2026-11-22, the usual average",
+   "seconds": 0.1,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_shipments\", \"transform\": \"SELECT source.\\\"shipment_id\\\" AS \\\"shipment_id\\\",\\n       source.\\\"order_id\\\" AS \\\"order_id\\\",\\n       source.\\\"warehouse\\\" AS \\\"warehouse\\\",\\n       source.\\\"carrier\\\" AS \\\"carrier\\\",\\n       make_timestamp(source.\\\"shipped_at\\\" * 1000000) AS \\\"shipped_at\\\",\\n       make_timestamp(source.\\\"delivered_at\\\" * 1000000) AS \\\"delivered_at\\\"\\nFROM source\"}",
+     "sandbox_json": "{\"passed\": false, \"error\": null, \"pipelines\": [{\"id\": \"raw_shipments\", \"passed\": false, \"rows\": 1193, \"failures\": [\"mean_date:shipped_at: observed 1.795e+12 seconds since 1970, expected within a year of 2026-11-17, the usual average\", \"mean_date:delivered_at: observed 1.795e+12 seconds since 1970, expected within a year of 2026-11-22, the usual average\"], \"profile\": {\"shipment_id\": {\"type\": \"VARCHAR\", \"min\": \"S00001\", \"max\": \"S01500\"}, \"order_id\": {\"type\": \"VARCHAR\", \"min\": \"O00001\", \"max\": \"O01500\"}, \"warehouse\": {\"type\": \"VARCHAR\", \"values\": [\"WH-APAC\", \"WH-EU\", \"WH-LATAM\", \"WH-MEA\", \"WH-NA\"]}, \"carrier\": {\"type\": \"VARCHAR\", \"values\": [\"dhl\", \"fedex\", \"local\", \"ups\"]}, \"shipped_at\": {\"type\": \"TIMESTAMP\", \"min\": \"58805-06-18 09:20:00\", \"max\": \"58893-09-15 15:20:00\"}, \"delivered_at\": {\"type\": \"TIMESTAMP\", \"nulls\": 380, \"min\": \"58811-04-27 06:40:00\", \"max\": \"58920-03-25 10:40:00\"}}}], \"not_run\": [\"stg_shipments\", \"shipment_sla\", \"shipment_sla_apac\", \"shipment_sla_eu\", \"shipment_sla_latam\", \"shipment_sla_mea\", \"shipment_sla_na\"]}",
+     "passed": 0,
+     "submitted": 0
+    }
+   ],
+   "steps": []
+  },
+  {
+   "scenario": "price_text",
+   "root": "raw_order_items",
+   "fixable": true,
+   "outcome": "missed",
+   "final_state": "ESCALATED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "rules patch failed in the sandbox at raw_order_items: not_null:unit_price: observed 3750 nulls, expected 0 nulls",
+   "seconds": 0.1,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_order_items\", \"transform\": \"SELECT source.\\\"order_id\\\" AS \\\"order_id\\\",\\n       source.\\\"product_id\\\" AS \\\"product_id\\\",\\n       source.\\\"quantity\\\" AS \\\"quantity\\\",\\n       TRY_CAST(source.\\\"unit_price\\\" AS DOUBLE) AS \\\"unit_price\\\"\\nFROM source\"}",
+     "sandbox_json": "{\"passed\": false, \"error\": null, \"pipelines\": [{\"id\": \"raw_order_items\", \"passed\": false, \"rows\": 3750, \"failures\": [\"not_null:unit_price: observed 3750 nulls, expected 0 nulls\"], \"profile\": {\"order_id\": {\"type\": \"VARCHAR\", \"min\": \"O00001\", \"max\": \"O01500\"}, \"product_id\": {\"type\": \"VARCHAR\", \"min\": \"P001\", \"max\": \"P040\"}, \"quantity\": {\"type\": \"BIGINT\", \"values\": [\"1\", \"2\", \"3\"]}, \"unit_price\": {\"type\": \"DOUBLE\", \"nulls\": 3750, \"values\": []}}}], \"not_run\": [\"stg_order_items\", \"fct_orders\", \"customer_360\", \"orders_by_status_apac\", \"orders_by_status_eu\", \"orders_by_status_latam\", \"orders_by_status_mea\", \"orders_by_status_na\", \"payment_reconciliation\", \"product_sales\", \"revenue_daily\", \"revenue_daily_apac\", \"revenue_daily_eu\", \"revenue_daily_latam\", \"revenue_daily_mea\", \"revenue_daily_na\", \"top_products_apac\", \"top_products_eu\", \"top_products_latam\", \"top_products_mea\", \"top_products_na\", \"customer_ltv_apac\", \"customer_ltv_eu\", \"customer_ltv_latam\", \"customer_ltv_mea\", \"customer_ltv_na\"]}",
+     "passed": 0,
+     "submitted": 0
+    }
+   ],
+   "steps": []
+  },
+  {
+   "scenario": "fx_inverted",
+   "root": "raw_fx_rates",
+   "fixable": true,
+   "outcome": "missed",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "cause_correct": true,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: quarantined: mean:rate_to_usd: observed 18.8452, expected between 0.1701 and 1.531 (median of last 1 good runs: 0.5104)",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "lost_links",
+   "root": "raw_refunds",
+   "fixable": false,
+   "outcome": "correctly escalated",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "cause_correct": true,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: quarantined: not_null:payment_id: observed 14 nulls, expected 0 nulls",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  },
+  {
+   "scenario": "truncated",
+   "root": "raw_payments",
+   "fixable": false,
+   "outcome": "correctly escalated",
+   "final_state": "ESCALATED",
+   "cause": "volume_anomaly",
+   "cause_correct": true,
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed volume_anomaly: quarantined: volume: observed 422, expected between 704.5 and 2818 (median of last 1 good runs: 1409)",
+   "seconds": 0.0,
+   "tokens": 0,
+   "tool_calls": 0,
+   "fixes": [],
+   "steps": []
+  }
+ ]
+}

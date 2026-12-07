@@ -18,6 +18,7 @@ def workspace(con, copies: dict[str, str]):
             if "." in name:
                 ws.execute(f"CREATE SCHEMA IF NOT EXISTS {name.split('.')[0]}")
             ws.execute(f"CREATE TABLE {name} AS SELECT * FROM {sql_str(path)}")
+    ws.execute("SET TimeZone = 'UTC'")  # same as the runner, so a date fix gives the same result everywhere
     ws.execute("SET enable_external_access = false")  # patched SQL may come from an LLM
     ws.execute("SET lock_configuration = true")
     return ws
@@ -56,6 +57,12 @@ def run(patched: dict, pipelines: dict, con, db, batch: str | None) -> dict:
             else:
                 entry["rows"] = ws.execute("SELECT count(*) FROM _output").fetchone()[0]
                 entry["failures"] = [detector.describe(r) for r in checks if not r["passed"]]
+                if pid == root:
+                    entry["profile"] = detector.profile(ws, "_output")
+                    if "source" in copies:  # checks can't tell a repaired batch from one with the bad records deleted
+                        records = ws.execute("SELECT count(*) FROM (SELECT DISTINCT * FROM source)").fetchone()[0]
+                        if entry["rows"] < records:
+                            entry["failures"].append(f"deletes data: {records - entry['rows']} of {records} different source records are missing from the output")
                 if not entry["failures"]:
                     ws.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
                     ws.execute(f"CREATE OR REPLACE TABLE {p['target']} AS SELECT * FROM _output")

@@ -17,10 +17,11 @@ class ScriptedModel:
     """Stands in for the LLM: replies with the scripted messages in order and keeps what it was sent."""
 
     def __init__(self, *replies):
-        self.replies, self.seen = list(replies), []
+        self.replies, self.seen, self.offered = list(replies), [], []
 
     def __call__(self, messages, tool_schemas):
         self.seen.append(list(messages))
+        self.offered.append(tool_schemas)
         reply = self.replies.pop(0) if self.replies else {"content": "thinking..."}
         return {"role": "assistant", **reply}, 100
 
@@ -52,7 +53,7 @@ def test_agent_retries_after_failed_sandbox_then_submits(env):
     inc, steps = run_agent(env, "rename_field", model)
     assert inc["state"] == "TESTED" and inc["cause"] == "schema_change" and inc["explanation"] == "renamed field"
     assert [s["tool"] for s in steps] == ["query_sample", "run_sandbox", "run_sandbox", "submit_fix"]
-    assert "removed amount" in json.loads(steps[1]["output_json"].split(" ...(truncated)")[0])["pipelines"][0]["failures"][0]
+    assert "removed amount" in json.loads(steps[1]["output_json"])["failures"][0]
     _, db, _ = env
     assert [(f["attempt"], f["passed"], f["submitted"], f["source"]) for f in db.execute("SELECT * FROM fixes ORDER BY attempt")] == \
         [(1, 0, 0, "agent"), (2, 1, 1, "agent")]
@@ -69,6 +70,16 @@ def test_agent_cannot_submit_a_failed_attempt(env):
     inc, steps = run_agent(env, "rename_field", model)
     assert "did not pass" in json.loads(steps[1]["output_json"])["error"]
     assert inc["state"] == "ESCALATED" and inc["explanation"] == "could not find a mapping"
+
+
+def test_briefing_shows_what_changed(env):
+    model = ScriptedModel({"tool_calls": [call("escalate", reason="x")]})
+    run_agent(env, "cents", model)
+    briefing = model.seen[0][1]["content"]
+    assert '"definition_changed_since_last_good_run": false' in briefing
+    profiles = json.loads(briefing.split("Column profiles: ")[1])
+    good, bad = (float(profiles[t]["amount"]["max"]) for t in ("last_good", "quarantined"))
+    assert round(bad / good) == 100
 
 
 def test_bad_tool_calls_are_reported_back_not_fatal(env):
@@ -115,6 +126,7 @@ def test_agent_time_budget(env, monkeypatch):
 def test_sandbox_budget_is_enforced(env):
     model = ScriptedModel(*[{"tool_calls": [call("run_sandbox", transform="SELECT * FROM source")]}] * (agent.MAX_SANDBOX_RUNS + 1))
     inc, steps = run_agent(env, "cents", model)
+    assert [t["function"]["name"] for t in model.offered[-1]] == ["escalate"]  # nothing to submit, nothing left to test
     assert "budget" in json.loads(steps[agent.MAX_SANDBOX_RUNS]["output_json"])["error"]
     _, db, _ = env
     assert db.execute("SELECT count(*) FROM fixes").fetchone()[0] == agent.MAX_SANDBOX_RUNS
