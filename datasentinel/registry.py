@@ -10,7 +10,7 @@ from sqlglot.errors import SqlglotError
 from . import store
 
 REQUIRED = {"id", "source", "target"}
-TARGET = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
+NAME = r"[a-z_][a-z0-9_]*"
 
 
 class Dumper(yaml.SafeDumper):
@@ -43,7 +43,9 @@ def load(pipelines_dir) -> dict[str, dict]:
             raise ValueError(f"{path.name}: source needs a type and target must be text")
         if p["id"] in pipelines:
             raise ValueError(f"{path.name}: duplicate id {p['id']}")
-        if not TARGET.match(p["target"]):
+        if not isinstance(p["id"], str) or not re.fullmatch(NAME, p["id"]):  # also used as a table and folder name
+            raise ValueError(f"{path.name}: id may only have lower-case letters, digits and _, got {p['id']!r}")
+        if not re.fullmatch(rf"{NAME}\.{NAME}", p["target"]):
             raise ValueError(f"{path.name}: target must be schema.table, got {p['target']!r}")
         if p["source"]["type"] == "warehouse" and "transform" not in p:
             raise ValueError(f"{path.name}: warehouse pipelines need a transform")

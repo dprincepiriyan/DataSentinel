@@ -72,6 +72,9 @@ def test_versions_bump_only_when_yaml_changes(env):
 @pytest.mark.parametrize("yaml_text, error", [
     ("id: a\nsource: {type: warehouse}\ntarget: m.a\ntransform: SELECT 1\ndepends_on: [nope]\n", ValueError),
     ("id: a\nsource: {type: warehouse}\ntransform: SELECT 1\n", ValueError),
+    ("id: raw-a\nsource: {type: warehouse}\ntarget: m.a\ntransform: SELECT 1\n", ValueError),
+    ("id: ../a\nsource: {type: warehouse}\ntarget: m.a\ntransform: SELECT 1\n", ValueError),
+    ("id: a\nsource: warehouse\ntarget: m.a\ntransform: SELECT 1\n", ValueError),
     ("id: a\nsource: {type: warehouse}\ntarget: no_schema\ntransform: SELECT 1\n", ValueError),
     ("id: a\nsource: {type: warehouse}\ntarget: m.a\n", ValueError),
     ("id: a\nsource: {type: warehouse}\ntarget: m.a\ntransform: SELECT * FROM m.a\ndepends_on: [a]\n", CycleError),
