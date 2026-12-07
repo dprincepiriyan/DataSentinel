@@ -3,6 +3,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from datasentinel.__main__ import reload
 from datasentinel import api, deploy, incidents, registry, rules_fixer, runner, tools
 from demo import mock_sources
 from tests.test_phase1 import cycle, env  # noqa: F401  (env is a fixture)
@@ -185,6 +186,46 @@ def test_low_risk_fix_deploys_without_a_human(env, monkeypatch):
     broken(env, "rename_carrier")
     assert states(db)[-5:] == ["TESTED", "DEPLOYED", "RECOVERING", "VALIDATED", "RESOLVED"]
     assert db.execute("SELECT decided_by FROM approvals").fetchone()[0] == "policy"
+
+
+@pytest.mark.parametrize("bad", ["SELEC 1 FROM", "'open quote", None])
+def test_broken_pipeline_file_does_not_stop_the_platform(env, ui, bad):
+    path, db, _ = env
+    broken(env, "rename_field")
+    last_good = registry.load(path / "pipelines")
+    file = path / "pipelines" / "revenue_daily_eu.yaml"
+    good = file.read_text()
+    file.write_text(good.replace("SELECT", bad) if bad else "id: [unclosed")
+    assert reload(path / "pipelines", last_good) is last_good
+    with pytest.raises(ValueError):
+        reload(path / "pipelines", None)  # at startup there is nothing to fall back to
+    decide(ui)
+    assert step(env) == [] and states(db)[-1] == "AWAITING_APPROVAL"  # the decision waits
+    file.write_text(good)
+    step(env)
+    assert states(db)[-1] == "RESOLVED"
+
+
+def test_fix_for_a_deleted_pipeline_is_escalated(env, ui):
+    path, db, con = env
+    cycle(env)
+    file = path / "pipelines" / "revenue_daily_eu.yaml"
+    sql = registry.load(path / "pipelines")["revenue_daily_eu"]["transform"]
+    file.write_text(file.read_text().replace("amount_usd", "amount"))
+    cycle(env)
+    incidents.sync(db)
+
+    def fixer(ctx):
+        patch = {"pipeline": ctx.root, "transform": sql}
+        tools.run_sandbox(ctx, patch)
+        tools.submit_fix(ctx, patch, "transform_error", 0.5, "typo")
+
+    tools.remediate(db, con, registry.load(path / "pipelines"), fixer, "rules")
+    step(env)
+    decide(ui)
+    file.unlink()
+    step(env)
+    assert states(db)[-1] == "ESCALATED"
 
 
 def test_unreadable_values_are_never_emptied_by_a_fix(env, monkeypatch):

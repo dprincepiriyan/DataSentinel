@@ -11,6 +11,17 @@ import duckdb
 from . import agent, deploy, incidents, llm, registry, rules_fixer, runner, store, tools
 
 
+def reload(pipelines_dir, last_good: dict | None) -> dict:
+    """The current pipelines. While a file is broken, keep running the last good set: one typo must not stop the others."""
+    try:
+        return registry.load(pipelines_dir)
+    except (ValueError, OSError) as e:
+        if last_good is None:
+            raise
+        print(f"  pipeline files not reloaded, still using the last good ones: {e}", flush=True)
+        return last_good
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="datasentinel")
     parser.add_argument("--pipelines", default="pipelines")
@@ -30,8 +41,9 @@ def main() -> int:
     con = duckdb.connect(str(data / "warehouse.duckdb"))
     deploy.recover_interrupted(args.pipelines, db)
     # shortcut: every pipeline runs each cycle, add per-pipeline schedules if sources need different cadences
+    pipelines = None
     while True:
-        pipelines = registry.load(args.pipelines)  # reload so edits and deploys are picked up
+        pipelines = reload(args.pipelines, pipelines)  # so edits and deploys are picked up
         registry.sync_versions(db, pipelines)
         results = runner.run_cycle(pipelines, con, db, data / "landing")
         counts = Counter(results.values())

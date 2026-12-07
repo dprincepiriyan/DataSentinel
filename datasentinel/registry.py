@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 from sqlglot import exp, parse_one
-from sqlglot.errors import ParseError
+from sqlglot.errors import SqlglotError
 
 from . import store
 
@@ -27,15 +27,20 @@ def dump(definition: dict) -> str:
 
 
 def load(pipelines_dir) -> dict[str, dict]:
-    """Return {pipeline_id: definition}. Raises ValueError on a bad definition, graphlib.CycleError on a cycle."""
+    """Return {pipeline_id: definition}. Raises ValueError on any bad definition, including a dependency cycle."""
     pipelines = {}
     for path in sorted(Path(pipelines_dir).glob("*.yaml")):
         text = path.read_text()
-        p = yaml.safe_load(text)
+        try:
+            p = yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise ValueError(f"{path.name}: not valid YAML: {e}") from None
         if not isinstance(p, dict):
             raise ValueError(f"{path.name}: not a mapping")
         if missing := REQUIRED - p.keys():
             raise ValueError(f"{path.name}: missing {sorted(missing)}")
+        if not isinstance(p["source"], dict) or "type" not in p["source"] or not isinstance(p["target"], str):
+            raise ValueError(f"{path.name}: source needs a type and target must be text")
         if p["id"] in pipelines:
             raise ValueError(f"{path.name}: duplicate id {p['id']}")
         if not TARGET.match(p["target"]):
@@ -65,7 +70,7 @@ def check_reads(sql: str, p: dict, pipelines: dict) -> None:
     """
     try:
         read = {f"{t.db}.{t.name}" for t in parse_one(sql, read="duckdb").find_all(exp.Table) if t.db}
-    except ParseError as e:
+    except SqlglotError as e:  # ParseError, and TokenError for things like an unclosed quote
         raise ValueError(f"transform does not parse: {e}") from None
     declared = {pipelines[d]["target"] for d in p["depends_on"]}
     if read != declared:

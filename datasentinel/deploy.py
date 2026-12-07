@@ -28,6 +28,8 @@ def approval_reasons(root: str, sql: str, confidence: float, pipelines: dict) ->
 def step(pipelines_dir, con, db, landing_dir: Path) -> list[int]:
     """Gate newly tested fixes, then act on every decision made so far. Returns the incidents whose state moved."""
     moved = _gate(pipelines_dir, db)
+    if moved is None:
+        return []
     for a in db.execute(
         """SELECT a.*, f.incident_id, f.patch_json, i.root_pipeline FROM approvals a
            JOIN fixes f ON f.id = a.fix_id JOIN incidents i ON i.id = f.incident_id
@@ -35,20 +37,31 @@ def step(pipelines_dir, con, db, landing_dir: Path) -> list[int]:
         if a["decision"] == "rejected":
             incidents.transition(db, a["incident_id"], "ESCALATED", {"reason": f"fix rejected by {a['decided_by']}: {a['comment'] or 'no comment'}"})
             moved.append(a["incident_id"])
-        elif _deploy(pipelines_dir, con, db, landing_dir, a):
+            continue
+        if (pipelines := _load(pipelines_dir, db)) is None:
+            break  # wait until the files are valid again
+        if a["root_pipeline"] not in pipelines:
+            incidents.transition(db, a["incident_id"], "ESCALATED", {"reason": f"pipeline {a['root_pipeline']} no longer exists"})
+            moved.append(a["incident_id"])
+        elif _deploy(pipelines, pipelines_dir, con, db, landing_dir, a):
             moved.append(a["incident_id"])
     return list(dict.fromkeys(moved))
 
 
-def _gate(pipelines_dir, db) -> list[int]:
+def _gate(pipelines_dir, db) -> list[int] | None:
+    """Returns the incidents gated, or None if the pipeline files can't be loaded right now."""
     tested = db.execute(
         """SELECT i.*, f.id AS fix_id, f.patch_json FROM incidents i JOIN fixes f ON f.incident_id = i.id AND f.submitted
            WHERE i.state = 'TESTED' AND f.id NOT IN (SELECT fix_id FROM approvals)""").fetchall()
     if not tested:
         return []
-    pipelines = _load(pipelines_dir, db)
+    if (pipelines := _load(pipelines_dir, db)) is None:
+        return None
     for inc in tested:
         root = inc["root_pipeline"]
+        if root not in pipelines:
+            incidents.transition(db, inc["id"], "ESCALATED", {"reason": f"pipeline {root} no longer exists"})
+            continue
         reasons = approval_reasons(root, json.loads(inc["patch_json"])["transform"], inc["confidence"], pipelines)
         auto = (None, None) if reasons else ("approved", "policy")
         db.execute("INSERT INTO approvals (fix_id, base_version, reasons_json, decision, decided_by, requested_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -59,16 +72,20 @@ def _gate(pipelines_dir, db) -> list[int]:
     return [inc["id"] for inc in tested]
 
 
-def _load(pipelines_dir, db, created_by="registry") -> dict:
-    pipelines = registry.load(pipelines_dir)
-    registry.sync_versions(db, pipelines, created_by)
+def _load(pipelines_dir, db) -> dict | None:
+    """The current pipelines, or None while a file is broken. The worker reports the error every cycle."""
+    try:
+        pipelines = registry.load(pipelines_dir)
+    except (ValueError, OSError):
+        return None
+    registry.sync_versions(db, pipelines)
     return pipelines
 
 
-def _deploy(pipelines_dir, con, db, landing_dir, a) -> bool:
+def _deploy(pipelines, pipelines_dir, con, db, landing_dir, a) -> bool:
     """Deploy an approved fix and recover everything it unblocks. False if it has to wait for an upstream incident."""
     incident_id, root = a["incident_id"], a["root_pipeline"]
-    pipelines = _load(pipelines_dir, db)
+    path = pipelines[root]["_path"]
     others = runner.open_breakers(db).keys() & pipelines.keys() - {root}
     blocked = others | {pid for other in others for pid in lineage.downstream(pipelines, other)}
     if root in blocked:
@@ -83,8 +100,9 @@ def _deploy(pipelines_dir, con, db, landing_dir, a) -> bool:
     incidents.transition(db, incident_id, "DEPLOYED", {"fix_id": a["fix_id"], "replaces_version": a["base_version"], "approved_by": a["decided_by"]})
     try:
         definition = {**yaml.safe_load(pipelines[root]["_yaml"]), "transform": json.loads(a["patch_json"])["transform"]}
-        _write(pipelines[root]["_path"], registry.dump(definition))
-        pipelines = _load(pipelines_dir, db, by)
+        _write(path, registry.dump(definition))
+        pipelines = registry.load(pipelines_dir)
+        registry.sync_versions(db, pipelines, by)
         # pipelines held back by another open incident stay paused; that incident's recovery runs them
         chain = [pid for pid in [root, *lineage.downstream(pipelines, root)] if pid not in blocked]
         last_run = db.execute("SELECT max(id) FROM runs").fetchone()[0]
@@ -100,7 +118,7 @@ def _deploy(pipelines_dir, con, db, landing_dir, a) -> bool:
             con.rollback()
         except duckdb.TransactionException:
             pass  # failed before the transaction started
-        _roll_back(pipelines_dir, db, incident_id, str(e))
+        _roll_back(path, db, incident_id, str(e))
         return True
     incidents.transition(db, incident_id, "VALIDATED", {"pipelines": len(chain)})
     with db:
@@ -130,13 +148,13 @@ def _write(path: Path, text: str) -> None:
     os.replace(tmp, path)  # atomic: a crash never leaves half a definition
 
 
-def _roll_back(pipelines_dir, db, incident_id: int, reason: str) -> None:
+def _roll_back(path: Path, db, incident_id: int, reason: str) -> None:
     """Put the previous pipeline version back and hand over to a human. The warehouse transaction is already undone."""
     a = db.execute("""SELECT a.base_version, i.root_pipeline, v.yaml FROM approvals a
                       JOIN fixes f ON f.id = a.fix_id JOIN incidents i ON i.id = f.incident_id
                       JOIN pipeline_versions v ON v.pipeline = i.root_pipeline AND v.version = a.base_version
                       WHERE i.id = ? ORDER BY a.fix_id DESC LIMIT 1""", (incident_id,)).fetchone()
-    _write(registry.load(pipelines_dir)[a["root_pipeline"]]["_path"], a["yaml"])
+    _write(path, a["yaml"])
     recovering = db.execute("SELECT detail_json FROM incident_events WHERE incident_id = ? AND to_state = 'RECOVERING'", (incident_id,)).fetchone()
     with db:
         db.execute("UPDATE pipeline_versions SET active = (version = ?) WHERE pipeline = ?", (a["base_version"], a["root_pipeline"]))
@@ -149,8 +167,8 @@ def _roll_back(pipelines_dir, db, incident_id: int, reason: str) -> None:
 def recover_interrupted(pipelines_dir, db) -> None:
     """Call once at startup, before any pipeline runs: clean up incidents a crash or restart left half-way."""
     why = "the platform stopped in the middle of this step"
-    for inc in db.execute("SELECT id, state FROM incidents WHERE state IN ('REMEDIATING', 'DEPLOYED', 'RECOVERING', 'ROLLED_BACK')").fetchall():
+    for inc in db.execute("SELECT id, state, root_pipeline FROM incidents WHERE state IN ('REMEDIATING', 'DEPLOYED', 'RECOVERING', 'ROLLED_BACK')").fetchall():
         if inc["state"] in ("DEPLOYED", "RECOVERING"):
-            _roll_back(pipelines_dir, db, inc["id"], why)
+            _roll_back(registry.load(pipelines_dir)[inc["root_pipeline"]]["_path"], db, inc["id"], why)
         else:
             incidents.transition(db, inc["id"], "ESCALATED", {"reason": why})
