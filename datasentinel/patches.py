@@ -3,7 +3,7 @@ import re
 
 import sqlglot
 from sqlglot import TokenType, exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import SqlglotError
 
 from . import registry
 
@@ -26,7 +26,7 @@ def validate(patch: dict, root: str, pipelines: dict) -> dict:
         raise PatchError("transform must be a non-empty SQL string")
     try:
         statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
-    except ParseError as e:
+    except SqlglotError as e:  # ParseError, and TokenError for things like an unclosed quote
         raise PatchError(f"SQL does not parse: {e}") from None
     if len(statements) != 1 or not isinstance(statements[0], exp.Query):
         raise PatchError("transform must be a single SELECT query")

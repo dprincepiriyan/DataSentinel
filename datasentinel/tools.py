@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import sqlglot
 import yaml
 from sqlglot import exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import SqlglotError
 
 from . import detector, incidents, lineage, patches, sandbox, store
 from .connectors import sql_str
@@ -123,7 +123,7 @@ def query_sample(ctx, sql: str) -> dict:
     output for a warehouse pipeline) and every upstream table under its warehouse name. At most SAMPLE_LIMIT rows come back."""
     try:
         statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
-    except ParseError as e:
+    except SqlglotError as e:  # ParseError, and TokenError for things like an unclosed quote
         raise ToolError(f"SQL does not parse: {e}") from None
     if len(statements) != 1 or not isinstance(statements[0], exp.Query):
         raise ToolError("only a single SELECT query is allowed")

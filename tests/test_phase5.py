@@ -96,6 +96,13 @@ def test_bad_tool_calls_are_reported_back_not_fatal(env):
     assert inc["state"] == "ESCALATED"
 
 
+@pytest.mark.parametrize("tool, arg", [("query_sample", "sql"), ("run_sandbox", "transform")])
+def test_unclosed_quote_is_reported_back(env, tool, arg):
+    model = ScriptedModel({"tool_calls": [call(tool, **{arg: "SELECT 'abc FROM source"})]}, {"tool_calls": [call("escalate", reason="my choice")]})
+    inc, steps = run_agent(env, "cents", model)
+    assert "does not parse" in steps[0]["output_json"] and inc["explanation"] == "my choice"
+
+
 def test_agent_out_of_budget_is_escalated(env):
     inc, steps = run_agent(env, "cents", ScriptedModel())  # never calls a tool
     assert inc["state"] == "ESCALATED" and f"after {agent.MAX_STEPS} steps" in inc["explanation"]
