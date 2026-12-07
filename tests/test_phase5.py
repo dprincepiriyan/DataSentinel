@@ -91,6 +91,27 @@ def test_agent_out_of_budget_is_escalated(env):
     assert len(steps) == agent.MAX_STEPS and all(s["tool"] is None for s in steps)
 
 
+def test_call_written_as_text_still_works(env):
+    # what qwen3:8b really answered, unquoted cause included
+    text = """submit_fix(attempt=1, cause=schema_change, confidence=1.0, explanation="'amount' is now \\"total_amount\\"")"""
+    fix = {"tool_calls": [call("run_sandbox", transform="SELECT * EXCLUDE (total_amount), total_amount AS amount FROM source")]}
+    inc, steps = run_agent(env, "rename_field", ScriptedModel({"content": text}, fix, {"content": text}))
+    assert "did not pass" in json.loads(steps[0]["output_json"])["error"]  # same checks as a real call
+    assert inc["state"] == "TESTED" and inc["explanation"] == """'amount' is now "total_amount\""""
+
+
+@pytest.mark.parametrize("text", [None, "", "I will submit_fix(attempt=1)", "__import__('os').system('id')", "escalate(reason=open('x'))",
+                                  "escalate('x')", "drop(a=1)", "escalate(reason='x'"])
+def test_other_text_is_not_a_call(text):
+    assert agent._text_call(text) == []
+
+
+def test_agent_time_budget(env, monkeypatch):
+    monkeypatch.setattr(agent, "MAX_SECONDS", 0)
+    inc, steps = run_agent(env, "cents", ScriptedModel())
+    assert inc["state"] == "ESCALATED" and steps == []
+
+
 def test_sandbox_budget_is_enforced(env):
     model = ScriptedModel(*[{"tool_calls": [call("run_sandbox", transform="SELECT * FROM source")]}] * (agent.MAX_SANDBOX_RUNS + 1))
     inc, steps = run_agent(env, "cents", model)
@@ -124,7 +145,7 @@ def test_llm_chat_speaks_openai_format(monkeypatch):
     monkeypatch.setattr(llm.httpx, "post", fake_post)
     message, tokens = llm.chat([{"role": "user", "content": "x"}], agent.TOOLS)
     assert message["content"] == "hi" and tokens == 7
-    assert sent["url"].endswith("/chat/completions") and sent["body"]["tools"] == agent.TOOLS and sent["body"]["temperature"] == 0
+    assert sent["url"].endswith("/chat/completions") and sent["body"]["tools"] == agent.TOOLS and sent["body"]["max_tokens"]
 
 
 def test_tool_schemas_match_handlers():

@@ -119,7 +119,7 @@ Groups violations from the same root event into one incident (for example, 12 fa
 ### 3.7 Remediation Agent
 An LLM tool-use loop that owns an incident from `IMPACT_ASSESSED` until it requests approval, or gives up and escalates.
 
-**Loop:** observe (call investigation tools) → write down a hypothesis → propose a patch → run it in the sandbox → read the failures → revise. It stops when the sandbox passes and it calls `submit_fix`, or calls `escalate` with a reason, or hits its budget (15 model calls, 4 sandbox runs, 80k tokens). Running out of budget escalates.
+**Loop:** observe (call investigation tools) → write down a hypothesis → propose a patch → run it in the sandbox → read the failures → revise. It stops when the sandbox passes and it calls `submit_fix`, or calls `escalate` with a reason, or hits its budget (15 model calls, 4 sandbox runs, 80k tokens, 15 minutes). Running out of budget escalates.
 
 The first message is a **briefing**: the incident (failed checks, error, impact summary), the failed pipeline's definition and its schema diff. That saves a small model three tool calls.
 
@@ -136,7 +136,7 @@ The first message is a **briefing**: the incident (failed checks, error, impact 
 | `submit_fix(attempt, cause, confidence, explanation)` | Accepted only if that attempt **passed** the sandbox. The model never retypes the patch | moves incident to `TESTED` |
 | `escalate(reason, cause)` | Hands the incident to a human with the agent's findings | moves incident to `ESCALATED` |
 
-A bad call (unknown tool, malformed JSON, wrong arguments, unsafe SQL) is returned to the model as an error it can correct. It doesn't crash the loop. Every model turn and tool call is stored in `agent_steps` with its input, output, reasoning and tokens.
+A bad call (unknown tool, malformed JSON, wrong arguments, unsafe SQL) is returned to the model as an error it can correct. It doesn't crash the loop. Small models sometimes write a call as text (`submit_fix(attempt=1, ...)`), so a reply that is exactly one such call is parsed, never evaluated, and treated like any other call. Every model turn and tool call is stored in `agent_steps` with its input, output, reasoning and tokens.
 
 The agent cannot deploy. Deploying happens only after the Approval Gate.
 

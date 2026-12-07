@@ -12,6 +12,8 @@ BASE_URL = os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/
 MODEL = os.environ.get("LLM_MODEL", "qwen3:8b")
 API_KEY = os.environ.get("LLM_API_KEY", "ollama")
 TIMEOUT = 600  # seconds; a local model on CPU is slow
+# At temperature 0 a thinking model can repeat itself endlessly; the fixed seed keeps runs comparable, the cap stops runaways
+SAMPLING = {"temperature": 0.6, "top_p": 0.95, "seed": 0, "max_tokens": 4096}
 
 
 def chat(messages: list[dict], tools: list[dict]) -> tuple[dict, int]:
@@ -19,7 +21,7 @@ def chat(messages: list[dict], tools: list[dict]) -> tuple[dict, int]:
     response = httpx.post(
         f"{BASE_URL}/chat/completions",
         headers={"Authorization": f"Bearer {API_KEY}"},
-        json={"model": MODEL, "messages": messages, "tools": tools, "temperature": 0},
+        json={"model": MODEL, "messages": messages, "tools": tools, **SAMPLING},
         timeout=TIMEOUT,
     )
     response.raise_for_status()

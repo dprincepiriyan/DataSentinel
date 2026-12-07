@@ -135,6 +135,8 @@ def _sample_tables(ctx) -> dict[str, str]:
             run = _latest_run(ctx, ctx.root, status)
             if run and run["batch_path"]:
                 tables[name] = sql_str(run["batch_path"])
+        if "quarantined" in tables:
+            tables["source"] = tables["quarantined"]  # the name the transform uses, so its SQL can be tried as is
     else:
         tables |= {name: t for name, t in (("quarantined", f"quarantine.{ctx.root}"), ("last_good", p["target"])) if t in existing}
     return tables

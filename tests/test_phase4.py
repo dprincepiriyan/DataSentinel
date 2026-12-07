@@ -149,6 +149,7 @@ def test_query_sample_reads_copies_only(env):
     sample = tools.query_sample(ctx, 'SELECT "order".id AS id FROM quarantined')
     assert sample["columns"] == ["id"] and len(sample["rows"]) == tools.SAMPLE_LIMIT
     assert tools.query_sample(ctx, "SELECT count(*) AS n FROM last_good")["rows"] == [[len(mock_sources.dataset()["orders"])]]
+    assert tools.query_sample(ctx, "SELECT count(*) FROM source") == tools.query_sample(ctx, "SELECT count(*) FROM quarantined")
     for bad in ["DROP TABLE last_good", "SELECT * FROM read_text('/etc/passwd')"]:
         with pytest.raises(tools.ToolError):
             tools.query_sample(ctx, bad)

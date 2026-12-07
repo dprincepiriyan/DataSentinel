@@ -115,6 +115,18 @@ def run_scenario(name: str, fixer, source: str) -> dict:
             db.close()
 
 
+def _chat(messages, tool_schemas):
+    started = time.time()
+    message, tokens = llm.chat(messages, tool_schemas)
+    used = ", ".join(c["function"]["name"] for c in message.get("tool_calls") or []) or "text"
+    print(f"    {used} ({time.time() - started:.0f}s, {tokens} tokens)", flush=True)
+    return message, tokens
+
+
+def _agent(ctx):
+    agent.fix(ctx, chat=_chat)
+
+
 def summary(results: list[dict]) -> str:
     n, count = len(results), Counter(r["outcome"] for r in results)
     fixable = sum(r["fixable"] for r in results)
@@ -142,7 +154,7 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     results = []
     for scenario in args.only:
-        results.append(run_scenario(scenario, agent.fix if args.fixer == "agent" else rules_fixer.fix, args.fixer))
+        results.append(run_scenario(scenario, _agent if args.fixer == "agent" else rules_fixer.fix, args.fixer))
         print(f"{scenario}: {results[-1]['outcome']} ({results[-1]['seconds']}s)", flush=True)
         out.write_text(json.dumps({"fixer": name, "results": results}, indent=1))  # after each one, so a lost session keeps its results
     print(f"\n## {name}\n\n{summary(results)}\n\nsaved to {out}")

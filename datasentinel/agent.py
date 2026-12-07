@@ -1,11 +1,14 @@
 """LLM remediation agent: a tool-use loop over tools.py. The tools, not the model, enforce every safety rule."""
+import ast
 import json
+import time
 
 from . import llm, store, tools
 
 MAX_STEPS = 15          # model calls
 MAX_SANDBOX_RUNS = 4
 MAX_TOKENS = 80_000
+MAX_SECONDS = 900        # the worker waits while the agent thinks
 MAX_RESULT_CHARS = 4000  # keep tool results small: small local models have small context windows
 
 SYSTEM = """You are a data reliability engineer. A data pipeline failed its quality checks: its output was quarantined \
@@ -18,15 +21,22 @@ If the failed pipeline reads warehouse tables, the real cause may be upstream: c
 2. Write a new transform: one DuckDB SELECT that makes the output match the pipeline's contract and checks again.
 3. Test it with run_sandbox. It runs your SQL and every downstream pipeline on copies of the data. \
 If it fails, read the failures, correct the SQL and try again.
-4. Finish with submit_fix(attempt=<number of a passing run_sandbox attempt>) or escalate.
+4. As soon as an attempt passes, use the submit_fix tool with that attempt number. If it cannot be fixed, use the escalate tool.
 
 Rules:
 - Only the failed pipeline's transform can change. The contract cannot change: make the data fit the contract.
 - A raw pipeline reads its landed batch as `source`. Nested JSON objects are STRUCTs: use source."order"."id".
 - A warehouse pipeline may only read the tables it already reads.
 - Never invent or guess data. If needed data is missing (empty source, column removed with no replacement, outage), escalate.
-- Causes: schema_change, source_outage, bad_values, volume_anomaly, transform_error.
-- Always call a tool. Finish only with submit_fix or escalate."""
+- Never delete records just to make a check pass: that loses real data. Removing exact duplicates is fine.
+- Every reply must be a tool call. Text is not read by anyone.
+
+Causes:
+- schema_change: the source renamed, moved, removed or retyped fields
+- source_outage: the source returned an error or nothing at all
+- bad_values: the structure is the same but values are wrong (units, format, missing, duplicated)
+- volume_anomaly: far fewer or far more rows than normal
+- transform_error: the source is fine, the pipeline's own SQL is wrong"""
 
 
 def _fn(name, description, properties=None, required=()):
@@ -90,6 +100,21 @@ def _compact(value) -> str:
     return text if len(text) <= MAX_RESULT_CHARS else text[:MAX_RESULT_CHARS] + " ...(truncated)"
 
 
+def _text_call(content: str | None) -> list[dict]:
+    """Small models sometimes write a call as text, like submit_fix(attempt=1, cause=schema_change). Read it as the call it is.
+
+    It is only parsed, never evaluated, and goes through the same checks as any other call.
+    """
+    try:
+        node = ast.parse((content or "").strip().strip("`").strip(), mode="eval").body
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in HANDLERS) or node.args:
+            return []
+        args = {k.arg: k.value.id if isinstance(k.value, ast.Name) else ast.literal_eval(k.value) for k in node.keywords}
+    except (SyntaxError, ValueError):
+        return []
+    return [{"id": "text_call", "type": "function", "function": {"name": node.func.id, "arguments": json.dumps(args)}}]
+
+
 def _briefing(ctx) -> str:
     incident = tools.get_incident(ctx)
     impact = incident.pop("impact")
@@ -110,16 +135,18 @@ def _log(ctx, step, tool, args, result, reasoning, tokens):
 def fix(ctx, chat=llm.chat) -> None:
     """Run the loop until the agent submits, escalates or runs out of budget (then it is escalated)."""
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": _briefing(ctx)}]
-    used = 0
-    for step in range(1, MAX_STEPS + 1):
+    used, step, started = 0, 0, time.monotonic()
+    while step < MAX_STEPS and used < MAX_TOKENS and time.monotonic() - started < MAX_SECONDS:
+        step += 1
         message, tokens = chat(messages, TOOLS)
         used += tokens
-        calls = message.get("tool_calls") or []
+        calls = message.get("tool_calls") or _text_call(message.get("content"))
         thought = message.get("content") or message.get("reasoning")  # thinking models may put it in its own field
         messages.append({"role": "assistant", "content": message.get("content") or "", **({"tool_calls": calls} if calls else {})})
         if not calls:
             _log(ctx, step, None, None, None, thought, tokens)
-            messages.append({"role": "user", "content": "Call a tool. Finish only with submit_fix or escalate."})
+            messages.append({"role": "user", "content": "That reply did nothing: it was text, not a tool call. "
+                             "Use the tool-calling interface. If an attempt passed, call submit_fix now; otherwise call run_sandbox or escalate."})
             continue
         for i, call in enumerate(calls):
             name = call["function"]["name"]
@@ -135,6 +162,4 @@ def fix(ctx, chat=llm.chat) -> None:
             messages.append({"role": "tool", "tool_call_id": call.get("id", name), "content": _compact(result)})
             if ok and name in FINISH:
                 return
-        if used >= MAX_TOKENS:
-            break
     tools.escalate(ctx, f"agent stopped after {step} steps and {used} tokens without a passing fix")
