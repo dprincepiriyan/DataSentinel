@@ -17,16 +17,21 @@ def ident(name: str) -> str:
 
 def schema(con, table: str) -> dict[str, str]:
     """Column -> DuckDB type, with struct fields flattened to parent.child."""
-    return _schema(con, f"SELECT * FROM {table}", "")
+    return {name: typ for name, (typ, _) in fields(con, table).items()}
 
 
-def _schema(con, query: str, prefix: str) -> dict[str, str]:
+def fields(con, table: str) -> dict[str, tuple[str, str]]:
+    """Like schema, but column -> (type, SQL that reads it). The name alone can't tell a nested a.b from a field called "a.b"."""
+    return _fields(con, f"SELECT * FROM {table}", "", "")
+
+
+def _fields(con, query: str, prefix: str, path: str) -> dict[str, tuple[str, str]]:
     out = {}
     for name, typ in con.execute(f"SELECT column_name, column_type FROM (DESCRIBE {query})").fetchall():
         if typ.startswith("STRUCT("):  # DuckDB only expands one struct level per star, so recurse via subqueries
-            out.update(_schema(con, f"SELECT {ident(name)}.* FROM ({query})", f"{prefix}{name}."))
+            out.update(_fields(con, f"SELECT {ident(name)}.* FROM ({query})", f"{prefix}{name}.", f"{path}{ident(name)}."))
         else:
-            out[prefix + name] = typ
+            out[prefix + name] = typ, path + ident(name)
     return out
 
 
@@ -86,8 +91,7 @@ def _day(epoch: float) -> str:
 def profile(con, table: str) -> dict:
     """What each column holds: nulls, then all values if there are few, otherwise the range (and average for numbers)."""
     out = {}
-    for col, typ in schema(con, table).items():
-        q = ".".join(map(ident, col.split(".")))
+    for col, (typ, q) in fields(con, table).items():
         nulls, distinct = con.execute(f"SELECT count(*) - count({q}), count(DISTINCT {q}) FROM {table}").fetchone()
         if distinct <= 8:
             stats = {"values": [str(r[0]) for r in con.execute(f"SELECT DISTINCT {q} AS v FROM {table} WHERE {q} IS NOT NULL ORDER BY v").fetchall()]}

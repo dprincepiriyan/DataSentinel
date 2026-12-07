@@ -41,6 +41,15 @@ def test_rules_fix_schema_changes(env, break_name, root):
     assert "total_amount" not in dict(con.execute(f"SELECT column_name, 1 FROM (DESCRIBE raw.{table})").fetchall())
 
 
+@pytest.mark.parametrize("new_field", [lambda v: {"payment.amount": v}, lambda v: {"payment": {"amount": v}}])
+def test_dotted_and_nested_names_are_told_apart(env, monkeypatch, new_field):
+    monkeypatch.setitem(mock_sources.BREAKS, "dot", ("payments", lambda rs: [
+        {**{k: v for k, v in r.items() if k != "amount"}, **new_field(r["amount"])} for r in rs]))
+    assert break_and_remediate(env, "dot")["raw_payments"]["state"] == "TESTED"
+    profiles = tools.get_profiles(context(env, "raw_payments"))
+    assert profiles["quarantined"]["payment.amount"]["max"] == profiles["last_good"]["amount"]["max"]
+
+
 def test_type_change_fix_restores_exact_timestamps(env):
     _, db, con = env
     break_and_remediate(env, "type_change")

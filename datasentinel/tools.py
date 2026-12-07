@@ -79,8 +79,11 @@ def get_schema_diff(ctx, pipeline: str) -> dict:
     p = _pipeline(ctx, pipeline)
     run = _latest_run(ctx, pipeline)
     snap = run and ctx.db.execute("SELECT schema_json FROM schema_snapshots WHERE run_id = ?", (run["id"],)).fetchone()
+    read_as = {}
     if run and run["batch_path"]:
-        observed = detector.schema(ctx.con, sql_str(run["batch_path"]))
+        batch = detector.fields(ctx.con, sql_str(run["batch_path"]))
+        observed = {name: typ for name, (typ, _) in batch.items()}
+        read_as = {"read_as": {name: f"source.{ref}" for name, (_, ref) in batch.items()}}  # the SQL for each field
     elif snap:
         observed = json.loads(snap[0])
     else:
@@ -93,7 +96,7 @@ def get_schema_diff(ctx, pipeline: str) -> dict:
             """SELECT s.schema_json FROM schema_snapshots s JOIN runs r ON r.id = s.run_id
                WHERE r.pipeline = ? AND r.status = 'success' ORDER BY r.id DESC LIMIT 1""", (pipeline,)).fetchone()
         expected = json.loads(good[0]) if good else observed
-    return {"expected": expected, "observed": observed, "diff": detector.diff_schema(expected, observed)}
+    return {"expected": expected, "observed": observed, "diff": detector.diff_schema(expected, observed), **read_as}
 
 
 def get_profiles(ctx) -> dict:
