@@ -10,9 +10,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 2 (done):** data contracts, schema drift and quality checks, drift against history, and quarantine of bad output.
 - **Phase 3 (done):** pipeline and column lineage, impact reports, and circuit breakers that pause everything downstream of a failure.
 - **Phase 4 (done):** incidents, remediation tools, patch validation, a locked sandbox that tests a fix on the whole downstream chain, and a rule-based fixer as the baseline.
-- **Phase 5 (in progress):** an LLM remediation agent (tool-use loop, budgets, full trace) for a free local model through Ollama. The loop is tested with a scripted model; real-model runs are next.
+- **Phase 5 (almost done):** an LLM remediation agent (tool-use loop, budgets, full trace) on a free open model through Ollama. With `qwen3:8b` it has repaired renamed fields, restructured JSON, duplicates and a broken transform end to end. Dates that arrive as numbers are the open case. A human approves every fix it writes.
 - **Phase 6 (done):** approval policy, incident UI, versioned deploys, recovery in one transaction, validation, and automatic rollback.
-- **Phase 7 (in progress):** 12 scenarios scored against the original data. The rules baseline gets 8/12 right, fixes 4 of the 8 fixable ones and makes no false fixes. First full agent run (`qwen3:8b`): 7/12 right, 4 of 8 fixed, 1 false fix. It was then given better evidence and stricter guardrails; the re-run, including 6 held-out scenarios, is next.
+- **Phase 7 (in progress):** 12 scenarios, each scored by comparing the recovered tables with the original data, plus 6 held-out ones that are never used to tune the agent. Results so far are below.
 
 ![Approving a fix](docs/approval.png)
 
@@ -69,6 +69,15 @@ ollama pull qwen3:8b
 Any OpenAI-compatible endpoint works: set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. If the model is not available, the rules fixer is used.
 
 ### Evaluation
+
+| 12 development scenarios | Rules fixer | Agent (`qwen3:8b`), first full run |
+|---|---|---|
+| Right outcome | 8/12 | 7/12 |
+| Fixed, of 8 fixable | 4 | 4 |
+| Correctly escalated, of 4 unfixable | 4 | 3 |
+| False fixes | 0 | 1 |
+
+They are good at different things: the agent fixed duplicates and a broken transform, which the rules can't, and missed the date conversions the rules handle. Its one false fix deleted 300 orders to pass a check, which the platform now refuses. Since that run the agent also gets better evidence; new results, including the held-out scenarios (rules: 2/6), are next.
 
 ```bash
 .venv/bin/python -m eval.run_eval --fixer rules
