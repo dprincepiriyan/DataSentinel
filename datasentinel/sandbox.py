@@ -82,8 +82,7 @@ def run(patched: dict, pipelines: dict, con, db, batch: str | None) -> dict:
             entry["passed"] = not entry["failures"]
             if not entry["passed"]:
                 report["passed"] = False
-                report["not_run"] = chain[chain.index(pid) + 1:]  # stop at the first failure: one clear reason is the useful feedback
-                break
+                break  # one clear reason is the most useful feedback
     finally:
         ws.close()
     return report

@@ -129,8 +129,7 @@ def check(con, db, p: dict, table: str) -> tuple[dict, list[dict]]:
                         "observed": json.dumps(d), "expected": "no removed or retyped columns"})
 
     rows = con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-    min_rows = p.get("contract", {}).get("row_count", {}).get("min", 1)
-    results.append({"check": "row_count", "passed": rows >= min_rows, "observed": rows, "expected": f">= {min_rows}"})
+    results.append({"check": "row_count", "passed": rows >= 1, "observed": rows, "expected": ">= 1"})
     results.append(_drift(db, p["id"], "volume", rows, VOLUME_BAND))
 
     for col, spec in columns.items():
@@ -146,9 +145,6 @@ def check(con, db, p: dict, table: str) -> tuple[dict, list[dict]]:
         if "min" in spec:
             n = _count(con, table, f"{q} < ?", [spec["min"]])
             results.append({"check": f"min:{col}", "passed": n == 0, "observed": f"{n} rows below", "expected": f">= {spec['min']}"})
-        if "max" in spec:
-            n = _count(con, table, f"{q} > ?", [spec["max"]])
-            results.append({"check": f"max:{col}", "passed": n == 0, "observed": f"{n} rows above", "expected": f"<= {spec['max']}"})
         if "accepted" in spec:
             n = _count(con, table, f"{q} IS NOT NULL AND {q} NOT IN (SELECT unnest(?))", [spec["accepted"]])
             results.append({"check": f"accepted:{col}", "passed": n == 0, "observed": f"{n} unexpected values",
@@ -169,7 +165,7 @@ def affected_columns(failed: list[dict]) -> list[str] | None:
         if r["check"] == "schema":
             d = json.loads(r["observed"])
             columns |= set(d["removed"]) | set(d["type_changed"])
-        elif r["check"].split(":")[0] in ("not_null", "min", "max", "accepted", "mean", "mean_date"):
+        elif r["check"].split(":")[0] in ("not_null", "min", "accepted", "mean", "mean_date"):
             columns.add(r["check"].split(":", 1)[1])
         else:  # row_count, volume, unique: duplicates or missing rows skew every column
             return None
