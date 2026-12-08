@@ -188,4 +188,6 @@ def fix(ctx, chat=llm.chat) -> None:
             messages.append({"role": "tool", "tool_call_id": call.get("id", name), "content": _compact(result)})
             if ok and name in FINISH:
                 return
-    tools.escalate(ctx, f"agent stopped after {step} steps and {used} tokens without a passing fix")
+    passed = [r[0] for r in ctx.db.execute("SELECT attempt FROM fixes WHERE incident_id = ? AND passed", (ctx.incident_id,))]
+    outcome = f"attempt {passed[-1]} passed the sandbox but was never submitted" if passed else "no attempt passed the sandbox"
+    tools.escalate(ctx, f"agent stopped after {step} steps and {used} tokens: {outcome}")

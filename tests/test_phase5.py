@@ -124,6 +124,12 @@ def test_other_text_is_not_a_call(text):
     assert agent._text_call(text) == []
 
 
+def test_unsubmitted_passing_fix_is_mentioned(env):
+    fix = call("run_sandbox", transform="SELECT * RENAME (total_amount AS amount) FROM source")
+    inc, _ = run_agent(env, "rename_field", ScriptedModel({"tool_calls": [fix]}))
+    assert inc["state"] == "ESCALATED" and "attempt 1 passed the sandbox but was never submitted" in inc["explanation"]
+
+
 def test_agent_time_budget(env, monkeypatch):
     monkeypatch.setattr(agent, "MAX_SECONDS", 0)
     inc, steps = run_agent(env, "cents", ScriptedModel())
