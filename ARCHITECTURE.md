@@ -92,7 +92,7 @@ criticality: high               # high → always needs human approval
 Versions are stored in SQLite (`pipeline_versions`) when they change, so every deploy can be rolled back. Files are reloaded every cycle. If one is broken, the worker reports it and keeps running the last good set; approved fixes wait until the files are valid.
 
 ### 3.2 Connectors
-Each extract lands one batch as a file under `data/landing/<pipeline>/<run_id>` (JSON for APIs, Parquet for databases). The batch files are kept, so they can be quarantined and replayed in the sandbox later.
+Each extract lands one batch as a file under `data/landing/<pipeline>/<run_id>` (JSON for APIs, Parquet for databases). Each pipeline's newest good and newest failed batch are kept for the fixers, the sandbox and replays; older ones are deleted.
 `rest_api` covers the e-commerce, payments, external and WMS APIs. `duckdb` stands in for the customer database; Postgres would attach the same way.
 
 ### 3.3 Runner

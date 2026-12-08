@@ -116,6 +116,30 @@ def test_failed_recovery_rolls_back_definition_data_and_history(env, ui, monkeyp
     assert "raw_orders" in runner.open_breakers(db)
 
 
+def test_old_batches_are_deleted_but_needed_ones_stay(env, ui, monkeypatch):
+    path, db, con = env
+
+    def batches():
+        return {f.name for f in (path / "landing" / "raw_orders").iterdir()}
+
+    def newest(status):
+        return db.execute("SELECT batch_path FROM runs WHERE pipeline = 'raw_orders' AND status = ? ORDER BY id DESC LIMIT 1", (status,)).fetchone()[0].split("/")[-1]
+
+    cycle(env)
+    cycle(env)
+    assert batches() == {newest("success")}
+    broken(env, "nest_fields")
+    cycle(env)
+    needed = {newest("success"), newest("failed")}
+    assert batches() == needed and len(needed) == 2
+
+    real = runner.run_pipeline
+    monkeypatch.setattr(runner, "run_pipeline", lambda p, *a, **kw: (0, "failed", "boom", None) if p["id"] == "fct_orders" else real(p, *a, **kw))
+    decide(ui)
+    step(env)
+    assert states(db)[-1] == "ESCALATED" and batches() == needed  # a rolled back deploy deletes nothing
+
+
 def test_crash_during_recovery_is_rolled_back_at_startup(env, ui, monkeypatch):
     path, db, con = env
     broken(env, "rename_field")

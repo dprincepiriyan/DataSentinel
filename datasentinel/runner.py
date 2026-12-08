@@ -75,6 +75,7 @@ def run_cycle(pipelines: dict, con, db, landing_dir: Path) -> dict[str, str]:
             results[pid] = "paused"
             continue
         run_id, results[pid], error, affected = run_pipeline(p, con, db, landing_dir)
+        _delete_old_batches(db, pid, landing_dir)
         if results[pid] == "failed" and pid not in breakers:
             report = lineage.impact(pipelines, con, pid, affected)
             with db:
@@ -88,6 +89,18 @@ def run_cycle(pipelines: dict, con, db, landing_dir: Path) -> dict[str, str]:
                 db.execute("UPDATE breakers SET closed_at = ? WHERE id = ?", (store.now(), breakers.pop(pid)))
             paused_by = _paused(pipelines, breakers)  # its downstream can run later in this same cycle
     return results
+
+
+def _delete_old_batches(db, pid: str, landing_dir: Path) -> None:
+    """Keep the newest good and newest failed batch: all that fixers, the sandbox and a replay ever read.
+
+    Not called during a deploy: if that rolls back, the previous good batch is still needed.
+    """
+    keep = {Path(row[0]).name for status in ("success", "failed") for row in db.execute(
+        "SELECT batch_path FROM runs WHERE pipeline = ? AND status = ? AND batch_path IS NOT NULL ORDER BY id DESC LIMIT 1", (pid, status))}
+    for file in (landing_dir / pid).glob("*"):
+        if file.name not in keep:
+            file.unlink(missing_ok=True)
 
 
 def _paused(pipelines: dict, breakers: dict) -> dict[str, str]:
