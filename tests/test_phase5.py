@@ -175,3 +175,17 @@ def test_llm_chat_speaks_openai_format(monkeypatch):
 
 def test_tool_schemas_match_handlers():
     assert {t["function"]["name"] for t in agent.TOOLS} == set(agent.HANDLERS)
+
+
+def test_trailing_semicolon_and_wrong_type_hint(env):
+    tz = "SELECT order_id, customer_id, status, currency, to_timestamp(created_at) AS created_at FROM source"
+    model = ScriptedModel(
+        {"tool_calls": [call("query_sample", sql="SELECT created_at FROM quarantined LIMIT 2;")]},
+        {"tool_calls": [call("run_sandbox", transform=tz)]},
+        {"tool_calls": [call("run_sandbox", transform=tz.replace("to_timestamp(created_at)", "CAST(to_timestamp(created_at) AS TIMESTAMP)"))]},
+    )
+    _, steps = run_agent(env, "type_change", model)
+    outputs = [json.loads(s["output_json"]) for s in steps]
+    assert len(outputs[0]["rows"]) == 2
+    assert "TIMESTAMP WITH TIME ZONE" in outputs[1]["failures"][0] and "CAST" in outputs[1]["hint"]
+    assert outputs[2]["passed"] is True

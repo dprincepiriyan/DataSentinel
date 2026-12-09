@@ -134,7 +134,8 @@ def query_sample(ctx, sql: str) -> dict:
         ctx._sample_ws = sandbox.workspace(ctx.con, _sample_tables(ctx))
     try:
         with sandbox.time_limit(ctx._sample_ws):
-            cur = ctx._sample_ws.execute(f"SELECT * FROM ({sql}) LIMIT {SAMPLE_LIMIT}")
+            # a trailing ; would end the wrapped query early
+            cur = ctx._sample_ws.execute(f"SELECT * FROM ({sql.strip().rstrip(';')}) LIMIT {SAMPLE_LIMIT}")
             return {"columns": [d[0] for d in cur.description], "rows": [list(map(_plain, r)) for r in cur.fetchall()]}
     except Exception as e:
         raise ToolError(f"{type(e).__name__}: {e}") from None

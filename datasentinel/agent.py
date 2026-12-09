@@ -103,7 +103,10 @@ def _run_sandbox(ctx, transform):
         return {"attempt": attempt, "passed": True, "pipelines_tested": len(tested), "next": f"call submit_fix with attempt {attempt}"}
     # the failure first and nothing else: a long list of healthy pipelines hides it from a small model
     failed = next((p for p in tested if not p["passed"]), None)
-    return {"attempt": attempt, "passed": False, "runs_left": MAX_SANDBOX_RUNS - attempt,
+    # small models read "TIMESTAMP -> TIMESTAMP WITH TIME ZONE" as a dead end rather than a missing cast
+    hint = {"hint": "a column came out as the wrong type: wrap the whole expression in CAST(... AS <the type before ->>)"} \
+        if failed and any("type changed" in f for f in failed["failures"]) else {}
+    return {**hint, "attempt": attempt, "passed": False, "runs_left": MAX_SANDBOX_RUNS - attempt,
             **({"failed_pipeline": failed["id"], "failures": failed["failures"]} if failed else {"error": report["error"]}),
             **({"your_output": tested[0]["profile"]} if tested and "profile" in tested[0] else {})}
 
