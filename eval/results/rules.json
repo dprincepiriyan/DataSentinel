@@ -10,7 +10,7 @@
    "cause": "schema_change",
    "cause_correct": true,
    "explanation": "Map the new source schema back to the contract: amount <- source.\"total_amount\"",
-   "seconds": 0.1,
+   "seconds": 0.2,
    "tokens": 0,
    "tool_calls": 0,
    "fixes": [
@@ -33,7 +33,7 @@
    "cause": "schema_change",
    "cause_correct": true,
    "explanation": "Map the new source schema back to the contract: order_id <- source.\"order\".\"id\"; customer_id <- source.\"order\".\"customer_id\"; status <- source.\"order\".\"status\"; currency <- source.\"order\".\"currency\"",
-   "seconds": 0.2,
+   "seconds": 0.3,
    "tokens": 0,
    "tool_calls": 0,
    "fixes": [
@@ -56,7 +56,7 @@
    "cause": "schema_change",
    "cause_correct": true,
    "explanation": "Map the new source schema back to the contract: created_at <- make_timestamp(source.\"created_at\" * 1000000)",
-   "seconds": 0.2,
+   "seconds": 0.3,
    "tokens": 0,
    "tool_calls": 0,
    "fixes": [
@@ -184,7 +184,7 @@
    "cause": "schema_change",
    "cause_correct": true,
    "explanation": "Map the new source schema back to the contract: order_id <- source.\"order\".\"id\"; customer_id <- source.\"order\".\"customer_id\"; status <- source.\"order\".\"status\"; currency <- source.\"order\".\"currency\"; created_at <- make_timestamp(source.\"created_at\" * 1000000)",
-   "seconds": 0.2,
+   "seconds": 0.3,
    "tokens": 0,
    "tool_calls": 0,
    "fixes": [

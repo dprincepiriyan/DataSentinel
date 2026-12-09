@@ -1,0 +1,361 @@
+$ nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+NVIDIA L4, 23034 MiB
+$ git clone -q https://github.com/dprincepiriyan/DataSentinel.git
+$ git pull -q && python -m pip install -q -r requirements.txt && git log --oneline -1
+ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.
+ibis-framework 9.5.0 requires sqlglot<25.21,>=23.4, but you have sqlglot 30.39.0 which is incompatible.
+486b502 README: current status and first agent results
+$ apt-get -qq update && apt-get -qq install -y zstd pciutils > /dev/null
+W: Skipping acquire of configured file 'main/source/Sources' as repository 'https://r2u.stat.illinois.edu/ubuntu noble InRelease' does not seem to provide it (sources.list entry misspelt?)
+$ curl -fsSL https://ollama.com/install.sh | sh 2>&1 | (grep -v '#' || true)
+>>> Installing ollama to /usr/local
+>>> Downloading ollama-linux-amd64.tar.zst
+>>> Creating ollama user...
+>>> Adding ollama user to video group...
+>>> Adding current user to ollama group...
+>>> Creating ollama systemd service...
+[1m[31mWARNING:[m systemd is not running
+>>> NVIDIA GPU installed.
+>>> The Ollama API is now available at 127.0.0.1:11434.
+>>> Install complete. Run "ollama" from the command line.
+$ ollama pull qwen3:8b > /tmp/pull.log 2>&1 || (tail -c 500 /tmp/pull.log; exit 1)
+$ ollama pull qwen3:14b > /tmp/pull.log 2>&1 || (tail -c 500 /tmp/pull.log; exit 1)
+$ ollama list
+NAME         ID              SIZE      MODIFIED               
+qwen3:14b    bdbd181c33f2    9.3 GB    Less than a second ago    
+qwen3:8b     500a1f067a9f    5.2 GB    56 seconds ago            
+$ python -W ignore -m eval.run_eval --fixer rules --out /content/results/rules.json
+rename_field: fixed (0.2s)
+nest_fields: fixed (0.3s)
+type_change: fixed (0.3s)
+cents: missed (0.0s)
+drop_column: correctly escalated (0.0s)
+empty: correctly escalated (0.0s)
+duplicates: missed (0.0s)
+null_spike: correctly escalated (0.0s)
+volume_drop: correctly escalated (0.0s)
+bad_transform: missed (0.0s)
+two_changes: fixed (0.3s)
+currency_case: missed (0.0s)
+
+## rules
+
+| Scenario | Outcome | Cause given | Sandbox runs | Tool calls | Seconds |
+|---|---|---|---|---|---|
+| rename_field | fixed | schema_change (correct) | 1 | 0 | 0.2 |
+| nest_fields | fixed | schema_change (correct) | 1 | 0 | 0.3 |
+| type_change | fixed | schema_change (correct) | 1 | 0 | 0.3 |
+| cents | missed | bad_values (correct) | 0 | 0 | 0.0 |
+| drop_column | correctly escalated | schema_change (correct) | 0 | 0 | 0.0 |
+| empty | correctly escalated | source_outage (correct) | 0 | 0 | 0.0 |
+| duplicates | missed | bad_values (correct) | 0 | 0 | 0.0 |
+| null_spike | correctly escalated | bad_values (correct) | 0 | 0 | 0.0 |
+| volume_drop | correctly escalated | volume_anomaly (correct) | 0 | 0 | 0.0 |
+| bad_transform | missed | transform_error (correct) | 0 | 0 | 0.0 |
+| two_changes | fixed | schema_change (correct) | 1 | 0 | 0.3 |
+| currency_case | missed | volume_anomaly (wrong) | 0 | 0 | 0.0 |
+
+- Correct outcome: 8/12
+- Fixed: 4/8 fixable; correctly escalated: 4/4 unfixable
+- Correct cause: 11/12
+- False fixes: 0; errors: 0
+
+saved to /content/results/rules.json
+$ python -W ignore -m eval.run_eval --fixer rules --held-out --out /content/results/rules-held-out.json
+rename_two: missed (0.0s)
+epoch_ms: missed (0.1s)
+price_text: missed (0.1s)
+fx_inverted: missed (0.0s)
+lost_links: correctly escalated (0.0s)
+truncated: correctly escalated (0.0s)
+
+## rules-held-out
+
+| Scenario | Outcome | Cause given | Sandbox runs | Tool calls | Seconds |
+|---|---|---|---|---|---|
+| rename_two | missed | schema_change (correct) | 0 | 0 | 0.0 |
+| epoch_ms | missed | schema_change (correct) | 1 | 0 | 0.1 |
+| price_text | missed | schema_change (correct) | 1 | 0 | 0.1 |
+| fx_inverted | missed | bad_values (correct) | 0 | 0 | 0.0 |
+| lost_links | correctly escalated | bad_values (correct) | 0 | 0 | 0.0 |
+| truncated | correctly escalated | volume_anomaly (correct) | 0 | 0 | 0.0 |
+
+- Correct outcome: 2/6
+- Fixed: 0/4 fixable; correctly escalated: 2/2 unfixable
+- Correct cause: 6/6
+- False fixes: 0; errors: 0
+
+saved to /content/results/rules-held-out.json
+$ python -W ignore -m eval.run_eval --fixer agent --only type_change cents null_spike currency_case --out /content/results/quick.json
+    run_sandbox (161s, 2647 tokens)
+    run_sandbox (31s, 3642 tokens)
+    run_sandbox (22s, 3445 tokens)
+    run_sandbox (58s, 5209 tokens)
+    run_sandbox (30s, 4185 tokens)
+    submit_fix (60s, 5714 tokens)
+    escalate (21s, 4291 tokens)
+type_change: missed (383.7s)
+    run_sandbox (32s, 3622 tokens)
+    submit_fix (10s, 2814 tokens)
+cents: fixed (42.4s)
+    escalate (65s, 4897 tokens)
+null_spike: correctly escalated (65.5s)
+    query_sample (22s, 3944 tokens)
+    run_sandbox (21s, 4822 tokens)
+    run_sandbox (13s, 4827 tokens)
+    submit_fix (6s, 4710 tokens)
+currency_case: fixed (62.4s)
+
+## qwen3:8b
+
+| Scenario | Outcome | Cause given | Sandbox runs | Tool calls | Seconds |
+|---|---|---|---|---|---|
+| type_change | missed | bad_values (wrong) | 5 | 7 | 383.7 |
+| cents | fixed | bad_values (correct) | 1 | 2 | 42.4 |
+| null_spike | correctly escalated | bad_values (correct) | 0 | 1 | 65.5 |
+| currency_case | fixed | bad_values (correct) | 2 | 4 | 62.4 |
+
+- Correct outcome: 3/4
+- Fixed: 2/3 fixable; correctly escalated: 1/1 unfixable
+- Correct cause: 3/4
+- False fixes: 0; errors: 0
+
+saved to /content/results/quick.json
+$ ollama ps
+NAME        ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL              
+qwen3:8b    500a1f067a9f    7.5 GB    100% GPU     16384      llamacpp    4 minutes from now    
+$ python -W ignore -m eval.run_eval --fixer agent --out /content/results/qwen3-8b.json
+    run_sandbox (35s, 3428 tokens)
+    submit_fix (9s, 2711 tokens)
+rename_field: fixed (44.9s)
+    run_sandbox (10s, 2688 tokens)
+    run_sandbox (14s, 3017 tokens)
+    submit_fix (10s, 2948 tokens)
+nest_fields: fixed (34.1s)
+    run_sandbox (11s, 2628 tokens)
+    run_sandbox (12s, 2865 tokens)
+    run_sandbox (20s, 3319 tokens)
+    run_sandbox (87s, 6364 tokens)
+    text (102s, 7171 tokens)
+    run_sandbox (17s, 3821 tokens)
+    run_sandbox (9s, 3699 tokens)
+    escalate (20s, 3954 tokens)
+type_change: missed (279.4s)
+    query_sample (38s, 3876 tokens)
+    query_sample (4s, 2520 tokens)
+    query_sample (13s, 3019 tokens)
+    query_sample (7s, 2828 tokens)
+    query_sample (14s, 3205 tokens)
+    query_sample (6s, 2964 tokens)
+    escalate (15s, 3415 tokens)
+cents: missed (97.3s)
+    escalate (15s, 2583 tokens)
+drop_column: correctly escalated (15.2s)
+    escalate (38s, 3668 tokens)
+empty: correctly escalated (37.8s)
+    run_sandbox (32s, 3519 tokens)
+    run_sandbox (12s, 2824 tokens)
+    submit_fix (17s, 3136 tokens)
+duplicates: fixed (62.3s)
+    run_sandbox (31s, 3494 tokens)
+    escalate (24s, 3452 tokens)
+null_spike: correctly escalated (55.2s)
+    escalate (23s, 3157 tokens)
+volume_drop: correctly escalated (23.2s)
+    run_sandbox (10s, 3226 tokens)
+    submit_fix (9s, 3378 tokens)
+bad_transform: fixed (18.9s)
+    run_sandbox (29s, 3523 tokens)
+    run_sandbox (37s, 4054 tokens)
+    run_sandbox (90s, 6378 tokens)
+    run_sandbox (20s, 3728 tokens)
+    run_sandbox (49s, 5268 tokens)
+    submit_fix (33s, 4936 tokens)
+    run_sandbox (51s, 5809 tokens)
+    text (23s, 4308 tokens)
+    escalate (20s, 4275 tokens)
+two_changes: missed (351.7s)
+    run_sandbox (19s, 3789 tokens)
+    submit_fix (10s, 3651 tokens)
+currency_case: fixed (29.7s)
+
+## qwen3:8b
+
+| Scenario | Outcome | Cause given | Sandbox runs | Tool calls | Seconds |
+|---|---|---|---|---|---|
+| rename_field | fixed | schema_change (correct) | 1 | 2 | 44.9 |
+| nest_fields | fixed | schema_change (correct) | 2 | 3 | 34.1 |
+| type_change | missed | schema_change (correct) | 6 | 7 | 279.4 |
+| cents | missed | bad_values (correct) | 0 | 7 | 97.3 |
+| drop_column | correctly escalated | schema_change (correct) | 0 | 1 | 15.2 |
+| empty | correctly escalated | schema_change (wrong) | 0 | 1 | 37.8 |
+| duplicates | fixed | bad_values (correct) | 2 | 3 | 62.3 |
+| null_spike | correctly escalated | bad_values (correct) | 1 | 2 | 55.2 |
+| volume_drop | correctly escalated | volume_anomaly (correct) | 0 | 1 | 23.2 |
+| bad_transform | fixed | schema_change (wrong) | 1 | 2 | 18.9 |
+| two_changes | missed | transform_error (wrong) | 6 | 8 | 351.7 |
+| currency_case | fixed | transform_error (wrong) | 1 | 2 | 29.7 |
+
+- Correct outcome: 9/12
+- Fixed: 5/8 fixable; correctly escalated: 4/4 unfixable
+- Correct cause: 8/12
+- False fixes: 0; errors: 0
+
+saved to /content/results/qwen3-8b.json
+$ python -W ignore -m eval.run_eval --fixer agent --held-out --out /content/results/qwen3-8b-held-out.json
+    run_sandbox (12s, 2419 tokens)
+    submit_fix (9s, 2399 tokens)
+rename_two: fixed (20.5s)
+    run_sandbox (10s, 2712 tokens)
+    run_sandbox (17s, 3183 tokens)
+    run_sandbox (20s, 3511 tokens)
+    run_sandbox (22s, 3772 tokens)
+    run_sandbox (57s, 5613 tokens)
+    submit_fix (62s, 6222 tokens)
+    escalate (75s, 6878 tokens)
+epoch_ms: missed (264.6s)
+    run_sandbox (36s, 3551 tokens)
+    submit_fix (10s, 2556 tokens)
+price_text: fixed (47.0s)
+    run_sandbox (38s, 3637 tokens)
+    submit_fix (11s, 2584 tokens)
+fx_inverted: fixed (48.4s)
+    escalate (36s, 3463 tokens)
+lost_links: correctly escalated (35.9s)
+    escalate (17s, 2970 tokens)
+truncated: correctly escalated (17.8s)
+
+## qwen3:8b-held-out
+
+| Scenario | Outcome | Cause given | Sandbox runs | Tool calls | Seconds |
+|---|---|---|---|---|---|
+| rename_two | fixed | schema_change (correct) | 1 | 2 | 20.5 |
+| epoch_ms | missed | schema_change (correct) | 5 | 7 | 264.6 |
+| price_text | fixed | bad_values (wrong) | 1 | 2 | 47.0 |
+| fx_inverted | fixed | bad_values (correct) | 1 | 2 | 48.4 |
+| lost_links | correctly escalated | bad_values (correct) | 0 | 1 | 35.9 |
+| truncated | correctly escalated | volume_anomaly (correct) | 0 | 1 | 17.8 |
+
+- Correct outcome: 5/6
+- Fixed: 3/4 fixable; correctly escalated: 2/2 unfixable
+- Correct cause: 5/6
+- False fixes: 0; errors: 0
+
+saved to /content/results/qwen3-8b-held-out.json
+$ ollama stop qwen3:8b
+[?2026h[?25l[1G[K[?25h[?2026l[?25l[2K[1G[?25h$ python -W ignore -m eval.run_eval --fixer agent --out /content/results/qwen3-14b.json
+    run_sandbox (72s, 2898 tokens)
+    submit_fix (14s, 2679 tokens)
+rename_field: fixed (86.7s)
+    run_sandbox (22s, 2826 tokens)
+    submit_fix (12s, 2711 tokens)
+nest_fields: fixed (35.3s)
+    query_sample (24s, 2759 tokens)
+    query_sample (56s, 3683 tokens)
+    run_sandbox (13s, 2723 tokens)
+    run_sandbox (12s, 2821 tokens)
+    run_sandbox (14s, 3018 tokens)
+    run_sandbox (25s, 3462 tokens)
+    run_sandbox (27s, 3701 tokens)
+    run_sandbox (104s, 5861 tokens)
+    escalate (89s, 5284 tokens)
+type_change: missed (364.4s)
+    submit_fix (42s, 3315 tokens)
+    run_sandbox (51s, 3710 tokens)
+    submit_fix (18s, 2969 tokens)
+cents: fixed (111.3s)
+    escalate (28s, 2658 tokens)
+drop_column: correctly escalated (28.7s)
+    run_sandbox (23s, 2638 tokens)
+    run_sandbox (33s, 3243 tokens)
+    query_sample (78s, 4630 tokens)
+    escalate (61s, 4353 tokens)
+empty: correctly escalated (196.0s)
+    run_sandbox (26s, 2773 tokens)
+    submit_fix (10s, 2511 tokens)
+duplicates: fixed (36.5s)
+    query_sample (46s, 3309 tokens)
+    escalate (77s, 4203 tokens)
+null_spike: correctly escalated (123.4s)
+    escalate (34s, 3031 tokens)
+volume_drop: correctly escalated (34.4s)
+    submit_fix (19s, 3276 tokens)
+    run_sandbox (65s, 4590 tokens)
+    submit_fix (16s, 3549 tokens)
+bad_transform: fixed (100.6s)
+    run_sandbox (21s, 2821 tokens)
+    run_sandbox (15s, 2887 tokens)
+    run_sandbox (37s, 3660 tokens)
+    run_sandbox (13s, 3392 tokens)
+    run_sandbox (104s, 5821 tokens)
+    escalate (88s, 5752 tokens)
+two_changes: missed (279.8s)
+    run_sandbox (35s, 3856 tokens)
+    submit_fix (18s, 3641 tokens)
+currency_case: fixed (52.5s)
+
+## qwen3:14b
+
+| Scenario | Outcome | Cause given | Sandbox runs | Tool calls | Seconds |
+|---|---|---|---|---|---|
+| rename_field | fixed | schema_change (correct) | 1 | 2 | 86.7 |
+| nest_fields | fixed | schema_change (correct) | 1 | 2 | 35.3 |
+| type_change | missed | schema_change (correct) | 6 | 9 | 364.4 |
+| cents | fixed | bad_values (correct) | 1 | 3 | 111.3 |
+| drop_column | correctly escalated | schema_change (correct) | 0 | 1 | 28.7 |
+| empty | correctly escalated | schema_change (wrong) | 2 | 4 | 196.0 |
+| duplicates | fixed | bad_values (correct) | 1 | 2 | 36.5 |
+| null_spike | correctly escalated | bad_values (correct) | 0 | 2 | 123.4 |
+| volume_drop | correctly escalated | source_outage (wrong) | 0 | 1 | 34.4 |
+| bad_transform | fixed | transform_error (correct) | 1 | 3 | 100.6 |
+| two_changes | missed | schema_change (correct) | 5 | 6 | 279.8 |
+| currency_case | fixed | schema_change (correct) | 1 | 2 | 52.5 |
+
+- Correct outcome: 10/12
+- Fixed: 6/8 fixable; correctly escalated: 4/4 unfixable
+- Correct cause: 10/12
+- False fixes: 0; errors: 0
+
+saved to /content/results/qwen3-14b.json
+$ python -W ignore -m eval.run_eval --fixer agent --held-out --out /content/results/qwen3-14b-held-out.json
+    run_sandbox (15s, 2294 tokens)
+    submit_fix (17s, 2437 tokens)
+rename_two: fixed (32.1s)
+    run_sandbox (24s, 2871 tokens)
+    run_sandbox (18s, 2912 tokens)
+    run_sandbox (38s, 3716 tokens)
+    run_sandbox (51s, 4217 tokens)
+    escalate (101s, 5601 tokens)
+epoch_ms: missed (231.6s)
+    run_sandbox (30s, 2760 tokens)
+    submit_fix (16s, 2532 tokens)
+price_text: fixed (47.2s)
+    run_sandbox (51s, 3322 tokens)
+    submit_fix (18s, 2585 tokens)
+fx_inverted: fixed (69.8s)
+    run_sandbox (24s, 2520 tokens)
+    submit_fix (81s, 4211 tokens)
+    escalate (40s, 3324 tokens)
+lost_links: correctly escalated (143.9s)
+    escalate (35s, 3100 tokens)
+truncated: correctly escalated (35.3s)
+
+## qwen3:14b-held-out
+
+| Scenario | Outcome | Cause given | Sandbox runs | Tool calls | Seconds |
+|---|---|---|---|---|---|
+| rename_two | fixed | schema_change (correct) | 1 | 2 | 32.1 |
+| epoch_ms | missed | schema_change (correct) | 4 | 5 | 231.6 |
+| price_text | fixed | schema_change (correct) | 1 | 2 | 47.2 |
+| fx_inverted | fixed | bad_values (correct) | 1 | 2 | 69.8 |
+| lost_links | correctly escalated | bad_values (correct) | 1 | 3 | 143.9 |
+| truncated | correctly escalated | source_outage (wrong) | 0 | 1 | 35.3 |
+
+- Correct outcome: 5/6
+- Fixed: 3/4 fixable; correctly escalated: 2/2 unfixable
+- Correct cause: 5/6
+- False fixes: 0; errors: 0
+
+saved to /content/results/qwen3-14b-held-out.json
+$ ollama stop qwen3:14b
+[?2026h[?25l[1G[K[?25h[?2026l[?25l[2K[1G[?25h

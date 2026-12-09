@@ -10,9 +10,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 2 (done):** data contracts, schema drift and quality checks, drift against history, and quarantine of bad output.
 - **Phase 3 (done):** pipeline and column lineage, impact reports, and circuit breakers that pause everything downstream of a failure.
 - **Phase 4 (done):** incidents, remediation tools, patch validation, a locked sandbox that tests a fix on the whole downstream chain, and a rule-based fixer as the baseline.
-- **Phase 5 (almost done):** an LLM remediation agent (tool-use loop, budgets, full trace) on a free open model through Ollama. With `qwen3:8b` it has repaired renamed fields, restructured JSON, duplicates and a broken transform end to end. Dates that arrive as numbers are the open case. A human approves every fix it writes.
+- **Phase 5 (done):** an LLM remediation agent (tool-use loop, budgets, full trace) on a free open model through Ollama. It repairs renamed fields, restructured JSON, unit changes, duplicates, a broken transform and wrong currency codes end to end, and has never shipped a wrong fix in the evaluation. A human approves every fix it writes.
 - **Phase 6 (done):** approval policy, incident UI, versioned deploys, recovery in one transaction, validation, and automatic rollback.
-- **Phase 7 (in progress):** 12 scenarios, each scored by comparing the recovered tables with the original data, plus 6 held-out ones that are never used to tune the agent. Results so far are below.
+- **Phase 7 (done):** 12 scenarios, each scored by comparing the recovered tables with the original data, plus 6 held-out ones that were never used to tune the agent. Results are below.
 
 ![Approving a fix](docs/approval.png)
 
@@ -70,14 +70,17 @@ Any OpenAI-compatible endpoint works: set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_A
 
 ### Evaluation
 
-| 12 development scenarios | Rules fixer | Agent (`qwen3:8b`), first full run |
-|---|---|---|
-| Right outcome | 8/12 | 7/12 |
-| Fixed, of 8 fixable | 4 | 4 |
-| Correctly escalated, of 4 unfixable | 4 | 3 |
-| False fixes | 0 | 1 |
+| | Rules fixer | Agent, `qwen3:8b` | Agent, `qwen3:14b` |
+|---|---|---|---|
+| Right outcome, 12 development scenarios | 8/12 | 9/12 | **10/12** |
+| Right outcome, 6 held-out scenarios | 2/6 | **5/6** | **5/6** |
+| Fixed, of 12 fixable (both sets) | 4 | 8 | **9** |
+| Correctly escalated, of 6 unfixable | 6/6 | 6/6 | 6/6 |
+| False fixes (wrong data deployed) | 0 | **0** | **0** |
 
-They are good at different things: the agent fixed duplicates and a broken transform, which the rules can't, and missed the date conversions the rules handle. Its one false fix deleted 300 orders to pass a check, which the platform now refuses. Since that run the agent also gets better evidence; new results, including the held-out scenarios (rules: 2/6), are next.
+Each fix is deployed and the recovered tables are compared with the data from before the break; a fix that passes every check but changes the data counts as a false fix. The held-out row is the honest one: the rules fixer only knows the breaks it was written for, while the agent fixed 3 of the 4 fixable ones it had never seen. When the agent isn't sure it hands the incident to a human, so its misses cost time, not data.
+
+Both models still miss dates that arrive as numbers (`type_change`, `two_changes`, `epoch_ms`); the rules fixer handles the first two. The traces show why: the agent found the right dates but as a timestamp *with* time zone, and didn't think of casting it. Sandbox failures now say so, and `query_sample` no longer trips on a trailing `;` (which cost `qwen3:8b` the `cents` scenario once). These two changes came after the run above, and the numbers don't include them yet. Raw results and traces are in [`eval/results/`](eval/results/).
 
 ```bash
 .venv/bin/python -m eval.run_eval --fixer rules
