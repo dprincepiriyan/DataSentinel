@@ -51,10 +51,6 @@ PIPELINE = {"pipeline": {"type": "string", "description": "pipeline id"}}
 TOOLS = [
     _fn("get_pipeline", "A pipeline's definition: source, depends_on, target, contract, transform SQL.", PIPELINE, ["pipeline"]),
     _fn("get_schema_diff", "Expected schema vs what the latest run saw (for a raw pipeline: the landed batch, read as `source`).", PIPELINE, ["pipeline"]),
-    _fn("get_lineage", "Pipelines upstream or downstream of a pipeline.",
-        {**PIPELINE, "direction": {"type": "string", "enum": ["upstream", "downstream"]}}, ["pipeline", "direction"]),
-    _fn("get_run_history", "Recent runs of a pipeline with errors and failed checks.",
-        {**PIPELINE, "n": {"type": "integer", "description": "how many runs, max 20"}}, ["pipeline"]),
     _fn("query_sample", f"Run one read-only DuckDB SELECT on copies of the data. At most {tools.SAMPLE_LIMIT} rows come back.",
         {"sql": {"type": "string"}}, ["sql"]),
     _fn("run_sandbox", "Test a new transform SQL for the failed pipeline, plus everything downstream, on copies of the data.",
@@ -114,8 +110,6 @@ def _run_sandbox(ctx, transform):
 HANDLERS = {
     "get_pipeline": tools.get_pipeline,
     "get_schema_diff": tools.get_schema_diff,
-    "get_lineage": tools.get_lineage,
-    "get_run_history": tools.get_run_history,
     "query_sample": tools.query_sample,
     "run_sandbox": _run_sandbox,
     "submit_fix": _submit_fix,

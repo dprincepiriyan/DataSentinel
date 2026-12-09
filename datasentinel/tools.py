@@ -106,21 +106,6 @@ def get_profiles(ctx) -> dict:
     return {name: detector.profile(ctx.con, tables[name]) for name in ["last_good", "quarantined", *inputs] if name in tables}
 
 
-def get_lineage(ctx, pipeline: str, direction: str = "downstream") -> dict:
-    _pipeline(ctx, pipeline)
-    if direction not in ("upstream", "downstream"):
-        raise ToolError("direction must be upstream or downstream")
-    related = (lineage.upstream if direction == "upstream" else lineage.downstream)(ctx.pipelines, pipeline)
-    return {"pipeline": pipeline, direction: [{"id": pid, "target": ctx.pipelines[pid]["target"]} for pid in related]}
-
-
-def get_run_history(ctx, pipeline: str, n: int = 5) -> list[dict]:
-    _pipeline(ctx, pipeline)
-    runs = ctx.db.execute("SELECT * FROM runs WHERE pipeline = ? ORDER BY id DESC LIMIT ?", (pipeline, min(int(n), 20))).fetchall()
-    return [{"run_id": r["id"], "status": r["status"], "rows": r["rows"], "error": r["error"], "started_at": r["started_at"],
-             "failed_checks": [c["check"] for c in _failed_checks(ctx, r["id"])]} for r in runs]
-
-
 def query_sample(ctx, sql: str) -> dict:
     """Read-only SQL over copies: `quarantined` and `last_good` (the root's latest failed and last good batch, or
     output for a warehouse pipeline) and every upstream table under its warehouse name. At most SAMPLE_LIMIT rows come back."""
