@@ -85,3 +85,26 @@ def test_registry_rejects_bad_definitions(tmp_path, yaml_text, error):
     (tmp_path / "a.yaml").write_text(yaml_text)
     with pytest.raises(error):
         registry.load(tmp_path)
+
+
+def test_file_source_local_and_url(tmp_path, monkeypatch):
+    import httpx
+    (tmp_path / "pipelines").mkdir()
+    drop = tmp_path / "drop" / "trips.parquet"
+    drop.parent.mkdir()
+    (tmp_path / "pipelines" / "raw_trips.yaml").write_text(registry.dump({
+        "id": "raw_trips", "source": {"type": "file", "path": str(drop)}, "target": "raw.trips",
+        "contract": {"columns": {"fare": {"type": "DOUBLE"}}}}))
+    db, con = store.connect(tmp_path / "state.db"), duckdb.connect()
+    con.execute(f"COPY (SELECT 1.5::DOUBLE AS fare) TO '{drop}'")
+    assert cycle((tmp_path, db, con)) == {"raw_trips": "success"}
+    con.execute(f"COPY (SELECT 1.5::DOUBLE AS fare_amount) TO '{drop}'")  # the partner renames a column in the next drop
+    assert cycle((tmp_path, db, con)) == {"raw_trips": "failed"}
+    assert "removed fare" in db.execute("SELECT error FROM runs ORDER BY id DESC").fetchone()[0]
+
+    body = drop.read_bytes()
+    monkeypatch.setattr(connectors, "http", httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=body))))
+    landed = connectors.extract({"type": "file", "path": "https://example.com/trips.parquet?v=2"}, tmp_path / "landing" / "1")
+    assert landed.suffix == ".parquet" and landed.read_bytes() == body
+    with pytest.raises(ValueError, match="must be .parquet"):
+        connectors.extract({"type": "file", "path": "trips.xlsx"}, tmp_path / "landing" / "2")

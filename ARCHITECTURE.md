@@ -92,7 +92,7 @@ Versions are stored in SQLite (`pipeline_versions`) when they change, so every d
 
 ### 3.2 Connectors
 Each extract lands one batch as a file under `data/landing/<pipeline>/<run_id>` (JSON for APIs, Parquet for databases). Each pipeline's newest good and newest failed batch are kept for the fixers, the sandbox and replays; older ones are deleted.
-`rest_api` covers the e-commerce, payments, external and WMS APIs. `duckdb` stands in for the customer database; Postgres would attach the same way.
+`rest_api` covers the e-commerce, payments, external and WMS APIs. `duckdb` stands in for the customer database; Postgres would attach the same way. `file` reads a Parquet, CSV or JSON file that a partner drops at a local path or a URL; the NYC taxi replay uses it.
 
 ### 3.3 Runner
 For each pipeline: **extract → transform into a temp table → snapshot schema + run checks → load**.
@@ -230,7 +230,7 @@ An incident opens for every circuit breaker. `incidents.py` only allows the tran
 ```
 datasentinel/
   registry.py      # load + version pipeline YAML
-  connectors.py    # rest_api, duckdb (database); lands batches as files
+  connectors.py    # rest_api, file, duckdb (database); lands batches as files
   runner.py        # extract → check → transform → load, quarantine
   detector.py      # schema drift + quality checks
   lineage.py       # pipeline + column lineage (sqlglot), impact report
