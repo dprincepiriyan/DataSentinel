@@ -17,6 +17,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 5 (done):** an LLM remediation agent (tool-use loop, budgets, full trace) on a free open model through Ollama. It repairs renamed fields, restructured JSON, unit changes, duplicates, a broken transform and wrong currency codes end to end, and has never shipped a wrong fix in the evaluation. A human approves every fix it writes.
 - **Phase 6 (done):** approval policy, incident UI, versioned deploys, recovery in one transaction, validation, and automatic rollback.
 - **Phase 7 (done):** 12 scenarios, each scored by comparing the recovered tables with the original data, plus 6 held-out ones that were never used to tune the agent. Results are below.
+- **Real data (in progress):** replaying 15 years of NYC taxi files, with expected outcomes written before the run. First results below.
 
 
 ## Quickstart
@@ -92,5 +93,28 @@ Both models still miss dates that arrive as numbers (`type_change`, `two_changes
 ```
 
 [Run it on a free open model in Colab](https://colab.research.google.com/github/dprincepiriyan/DataSentinel/blob/main/eval/colab.ipynb) (pick a GPU runtime).
+
+### Real data: 15 years of NYC taxi trips
+
+The scenarios above are synthetic. To test DataSentinel on changes nobody made up, it replays New York City's public yellow taxi files from 2009 to 2025 (January and July of each year, plus every month of early 2020) through the pipelines a customer's engineer would have written in January 2009: a raw table, a staging table, and two reports. The files really changed over those years. Expected outcomes for every month were written from the data and [committed before the first run](eval/taxi_labels.py).
+
+| Month | What really changed | Expected | Rules fixer |
+|---|---|---|---|
+| 2010-01 | Every column renamed; payment types cut to 3 letters (`CASH` → `CAS`) | fix | missed (names too different) |
+| 2011-01 | New layout: coordinates replaced by zones, payment types now numbers | escalate | escalated |
+| 2011-07 | Empty fee columns lose their type | fix | fixed |
+| 2018-07 | Passenger count and rate code arrive as decimals | fix | fixed |
+| 2020-03, 04 | Lockdown: trips fall by half, then by 92% | alert, then accept | alerted twice |
+| 2023-07 | Zone IDs arrive as smaller integers; `airport_fee` gains a capital A | fix | fixed |
+
+- **Real changes handled right: 6 of 7. Wrong fixes: 0.**
+- **False alarms: 5 in 32 months where the labels say nothing changed.** Two point at real fee changes the labels missed: New York's congestion surcharge in 2019, and the improvement surcharge rising from $0.30 to $1.00 in December 2022. Two are the recovery after the lockdown, when trips doubled. One comes from the small sample (375 trips in May 2020 make the average toll jumpy).
+
+The replay found two things the synthetic tests never could. The date check compared with the median of past runs, which lags behind on pipelines that run rarely; it now compares with the last good run. And one real change, such as a lockdown, made every later run fail its drift checks forever; a person can now accept an escalated drift incident as the new normal, and the checks of that pipeline and everything downstream restart from it.
+
+```bash
+python -m demo.nyc_taxi prepare            # one-off: downloads about 6 GB, keeps a 0.1% sample (about 2 MB)
+python -m eval.taxi_replay --fixer rules   # about a minute
+```
 
 The warehouse is `data/warehouse.duckdb` (schemas `raw`, `staging`, `marts`). Run history and pipeline versions are in `data/state.db`.
