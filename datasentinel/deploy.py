@@ -32,6 +32,7 @@ def step(pipelines_dir, con, db, landing_dir: Path) -> list[int]:
     moved = _gate(pipelines_dir, db)
     if moved is None:
         return []
+    moved += _accept(pipelines_dir, con, db, landing_dir)
     for a in db.execute(
         """SELECT a.*, f.incident_id, f.patch_json, i.root_pipeline FROM approvals a
            JOIN fixes f ON f.id = a.fix_id JOIN incidents i ON i.id = f.incident_id
@@ -48,6 +49,37 @@ def step(pipelines_dir, con, db, landing_dir: Path) -> list[int]:
         elif _deploy(pipelines, pipelines_dir, con, db, landing_dir, a):
             moved.append(a["incident_id"])
     return list(dict.fromkeys(moved))
+
+
+def _accept(pipelines_dir, con, db, landing_dir: Path) -> list[int]:
+    """Re-run each pipeline whose quarantined data a person accepted. Its drift checks now start from that data."""
+    pending = db.execute(
+        """SELECT a.*, i.breaker_id FROM acceptances a JOIN incidents i ON i.id = a.incident_id
+           WHERE a.done_at IS NULL AND i.state = 'ESCALATED'""").fetchall()
+    if not pending or (pipelines := _load(pipelines_dir, db)) is None:
+        return []
+    for a in pending:
+        if a["pipeline"] not in pipelines:
+            result = f"pipeline {a['pipeline']} no longer exists"
+        else:
+            # the newest failed batch, as deploys use: older ones are cleaned up while the incident waits
+            failed = db.execute("SELECT batch_path FROM runs WHERE pipeline = ? AND status = 'failed' ORDER BY id DESC LIMIT 1", (a["pipeline"],)).fetchone()
+            batch = failed and failed["batch_path"]
+            # the change flows downstream too, so their drift checks restart with it rather than each raising its own incident
+            after = db.execute("SELECT max(id) FROM runs").fetchone()[0]
+            db.executemany("INSERT INTO drift_resets (pipeline, after_run, incident_id) VALUES (?, ?, ?)",
+                           [(pid, after, a["incident_id"]) for pid in [a["pipeline"], *lineage.downstream(pipelines, a["pipeline"])]])
+            _, status, error, _ = runner.run_pipeline(pipelines[a["pipeline"]], con, db, landing_dir, replay=batch)
+            result = "loaded" if status == "success" else f"still failing: {error}"
+        with db:
+            db.execute("UPDATE acceptances SET done_at = ?, result = ? WHERE incident_id = ?", (store.now(), result, a["incident_id"]))
+            if result == "loaded":
+                db.execute("UPDATE breakers SET closed_at = ? WHERE id = ?", (store.now(), a["breaker_id"]))
+            else:
+                db.execute("DELETE FROM drift_resets WHERE incident_id = ?", (a["incident_id"],))
+        if result == "loaded":  # downstream pipelines run again from the next cycle
+            incidents.transition(db, a["incident_id"], "RESOLVED", {"note": f"data accepted as the new normal by {a['decided_by']}"})
+    return [a["incident_id"] for a in pending]
 
 
 def _gate(pipelines_dir, db) -> list[int] | None:

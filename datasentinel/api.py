@@ -17,7 +17,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, StringConstraints
 
-from . import store
+from . import detector, store
 
 DATA = Path(os.environ.get("DATASENTINEL_DATA", "data"))
 
@@ -66,8 +66,11 @@ def incident(incident_id: int) -> dict:
             old = yaml.safe_load(approval.pop("yaml")).get("transform", "SELECT * FROM source")
             new = next(f["patch"]["transform"] for f in fixes if f["id"] == approval["fix_id"])
             approval["diff"] = list(difflib.unified_diff(old.splitlines(), new.splitlines(), "current", "proposed", lineterm=""))
+        failed = [r[0] for r in db.execute("SELECT check_name FROM check_results c JOIN breakers b ON b.run_id = c.run_id WHERE b.id = ? AND NOT c.passed",
+                                           (found[0]["breaker_id"],))]
         return {
-            **found[0], "fixes": fixes, "approval": approval,
+            **found[0], "fixes": fixes, "approval": approval, "acceptable": detector.only_drift(failed),
+            "acceptance": next(iter(_rows(db.execute("SELECT * FROM acceptances WHERE incident_id = ?", (incident_id,)))), None),
             "events": _rows(db.execute("SELECT * FROM incident_events WHERE incident_id = ? ORDER BY rowid", (incident_id,))),
             # output_json may be cut short by the agent's size limit, so it is passed on as text
             "steps": [dict(r) for r in db.execute("SELECT step, tool, input_json, output_json, reasoning FROM agent_steps WHERE incident_id = ? ORDER BY rowid", (incident_id,))],
@@ -80,11 +83,15 @@ class Decision(BaseModel):
     comment: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
 
 
-@app.post("/api/fixes/{fix_id}/decision")
-def decide(fix_id: int, body: Decision, request: Request) -> dict:
+def _same_site(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin and urlsplit(origin).netloc != request.headers["host"]:  # another website must not approve a deploy
         raise HTTPException(403, "cross-site request refused")
+
+
+@app.post("/api/fixes/{fix_id}/decision")
+def decide(fix_id: int, body: Decision, request: Request) -> dict:
+    _same_site(request)
     with _db() as db, db:
         done = db.execute(
             """UPDATE approvals SET decision = ?, decided_by = ?, comment = ?, decided_at = ?
@@ -94,3 +101,24 @@ def decide(fix_id: int, body: Decision, request: Request) -> dict:
     if not done:
         raise HTTPException(409, "this fix is not waiting for a decision")
     return {"recorded": body.decision}
+
+
+class Acceptance(BaseModel):
+    by: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+@app.post("/api/incidents/{incident_id}/accept")
+def accept(incident_id: int, body: Acceptance, request: Request) -> dict:
+    """The quarantined data is right after all (a real drop or jump): load it and restart the drift history from it."""
+    _same_site(request)
+    with _db() as db, db:
+        found = db.execute("""SELECT i.state, i.root_pipeline, b.run_id FROM incidents i JOIN breakers b ON b.id = i.breaker_id
+                              WHERE i.id = ?""", (incident_id,)).fetchone()
+        failed = found and [r[0] for r in db.execute("SELECT check_name FROM check_results WHERE run_id = ? AND NOT passed", (found["run_id"],))]
+        if not found or found["state"] != "ESCALATED" or not detector.only_drift(failed):
+            raise HTTPException(409, "only an escalated incident where nothing but drift checks failed can be accepted")
+        if db.execute("SELECT 1 FROM acceptances WHERE incident_id = ?", (incident_id,)).fetchone():
+            raise HTTPException(409, "already accepted")
+        db.execute("INSERT INTO acceptances (incident_id, pipeline, run_id, decided_by, requested_at) VALUES (?, ?, ?, ?, ?)",
+                   (incident_id, found["root_pipeline"], found["run_id"], body.by, store.now()))
+    return {"recorded": "accepted"}

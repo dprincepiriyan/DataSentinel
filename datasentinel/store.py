@@ -85,6 +85,20 @@ CREATE TABLE IF NOT EXISTS approvals (      -- one per submitted fix; decision s
     requested_at TEXT NOT NULL,
     decided_at   TEXT
 );
+CREATE TABLE IF NOT EXISTS acceptances (    -- a human says the quarantined data is right after all (see drift_resets)
+    incident_id  INTEGER PRIMARY KEY REFERENCES incidents(id),
+    pipeline     TEXT NOT NULL,
+    run_id       INTEGER NOT NULL REFERENCES runs(id),  -- the failed run whose data was accepted
+    decided_by   TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    done_at      TEXT,                      -- set by the worker once it has re-run the pipeline
+    result       TEXT
+);
+CREATE TABLE IF NOT EXISTS drift_resets (   -- drift checks of this pipeline only compare with runs after after_run
+    pipeline    TEXT NOT NULL,
+    after_run   INTEGER NOT NULL,
+    incident_id INTEGER NOT NULL REFERENCES incidents(id)
+);
 CREATE TABLE IF NOT EXISTS agent_steps (    -- the agent's full trace: every model turn and tool call
     incident_id INTEGER NOT NULL REFERENCES incidents(id),
     step        INTEGER NOT NULL,

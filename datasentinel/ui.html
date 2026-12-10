@@ -97,6 +97,31 @@ function approvalForm(i) {
   return form;
 }
 
+function acceptForm(i) {
+  if (i.acceptance) return el("p", {className: "warn"}, i.acceptance.result ? `Accepted by ${i.acceptance.decided_by}: ${i.acceptance.result}.` : `Accepted by ${i.acceptance.decided_by}. Waiting for the worker to load the data.`);
+  if (i.state !== "ESCALATED" || !i.acceptable) return null;
+  const by = el("input", {required: true, maxLength: 100, autocomplete: "name"}), error = el("p", {className: "bad"});
+  error.setAttribute("role", "alert");
+  const form = el("form", {},
+    el("strong", {}, "Is this data right after all?"),
+    el("p", {className: "muted"}, "Only checks against past runs failed. If the change is real (a holiday, a lockdown, a new market), accept the data: it is loaded and future runs are compared with it."),
+    el("label", {}, "Your name", by),
+    el("div", {className: "actions"}, el("button", {className: "primary"}, "Accept as the new normal")), error);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      const r = await fetch(`/api/incidents/${i.id}/accept`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({by: by.value})});
+      if (!r.ok) throw new Error(r.status === 409 ? "This incident can no longer be accepted." : `Not saved (${r.status}). Check your name and try again.`);
+      refresh();
+    } catch (err) {
+      error.textContent = err.message;
+      button.disabled = false;
+    }
+  };
+  return form;
+}
 function diff(lines) {
   return el("pre", {tabIndex: 0}, ...lines.slice(2).map(l => el("span", {className: l[0] === "+" ? "add" : l[0] === "-" ? "del" : "muted"}, l || " ")));
 }
@@ -120,6 +145,7 @@ function drawDetail(i) {
     el("p", {}, state(i.state), i.cause ? `, cause: ${label(i.cause)}` : "", i.confidence !== null ? `, confidence ${i.confidence}` : ""),
     i.explanation ? el("p", {}, i.explanation) : null,
     approvalForm(i),
+    acceptForm(i),
     ...(i.approval ? section("Proposed change", diff(i.approval.diff)) : []),
     ...section("What failed", el("p", {}, i.reason)),
     ...section("Impact", el("p", {}, `${paused.length} downstream pipelines, ${i.impact.columns_at_risk.length} columns at risk. Owners: ${i.impact.owners.join(", ")}`),

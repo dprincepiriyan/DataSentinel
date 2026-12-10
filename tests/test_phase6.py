@@ -293,3 +293,26 @@ def test_decision_endpoint_refuses_bad_requests(env, ui):
     assert "DataSentinel" in ui.get("/").text
     assert decide(ui, headers={"Origin": "http://localhost"}).status_code == 200
     assert decide(ui).status_code == 409  # one decision per fix
+
+
+def test_a_real_drop_is_accepted_as_the_new_normal(env, ui):
+    path, db, con = env
+    broken(env, "volume_drop")
+    root = db.execute("SELECT root_pipeline FROM incidents").fetchone()[0]
+    detail = ui.get("/api/incidents/1").json()
+    assert detail["state"] == "ESCALATED" and detail["acceptable"] and detail["acceptance"] is None
+    accept = lambda **kw: ui.post("/api/incidents/1/accept", json={"by": "Asha"}, **kw)  # noqa: E731
+    assert accept(headers={"Origin": "http://evil.example"}).status_code == 403
+    assert accept().status_code == 200 and accept().status_code == 409
+    assert step(env) == [1]
+    assert states(db)[-1] == "RESOLVED" and ui.get("/api/incidents/1").json()["acceptance"]["result"] == "loaded"
+    assert db.execute("SELECT count(*) FROM breakers WHERE closed_at IS NULL").fetchone()[0] == 0
+    assert set(cycle(env).values()) == {"success"}  # the lower volume is now what runs are compared with
+    assert db.execute("SELECT status FROM runs WHERE pipeline = ? ORDER BY id DESC", (root,)).fetchone()[0] == "success"
+
+
+def test_a_schema_break_cannot_be_accepted(env, ui):
+    broken(env, "drop_column")
+    detail = ui.get("/api/incidents/1").json()
+    assert detail["state"] == "ESCALATED" and not detail["acceptable"]
+    assert ui.post("/api/incidents/1/accept", json={"by": "Asha"}).status_code == 409

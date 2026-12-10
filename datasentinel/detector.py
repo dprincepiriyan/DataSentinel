@@ -60,6 +60,7 @@ def _history(db, pipeline: str, check: str) -> list[float]:
     rows = db.execute(
         """SELECT c.observed FROM check_results c JOIN runs r ON r.id = c.run_id
            WHERE r.pipeline = ? AND r.status = 'success' AND c.check_name = ? AND c.observed IS NOT NULL
+             AND r.id > coalesce((SELECT max(after_run) FROM drift_resets WHERE pipeline = r.pipeline), 0)
            ORDER BY r.id DESC LIMIT ?""",
         (pipeline, check, HISTORY),
     ).fetchall()
@@ -156,6 +157,11 @@ def check(con, db, p: dict, table: str) -> tuple[dict, list[dict]]:
             mean = con.execute(f"SELECT avg(epoch({q})) FROM {table}").fetchone()[0]
             results.append(_date_drift(db, p["id"], f"mean_date:{col}", mean))
     return observed, results
+
+
+def only_drift(failed_checks: list[str]) -> bool:
+    """True if every failed check compares with history, so a person can accept the data as the new normal."""
+    return bool(failed_checks) and all(c == "volume" or c.startswith(("mean:", "mean_date:")) for c in failed_checks)
 
 
 def affected_columns(failed: list[dict]) -> list[str] | None:
