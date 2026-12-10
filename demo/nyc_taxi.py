@@ -33,11 +33,15 @@ def prepare(out: Path) -> None:
             continue
         full, tmp = path.with_suffix(".full"), path.with_suffix(".tmp")
         # one plain download per file: reading it remotely makes hundreds of small requests, which the server blocks
-        with httpx.stream("GET", URL.format(month), timeout=60) as response, full.open("wb") as f:
-            if response.status_code != 200:
-                raise SystemExit(f"{month}: the server answered {response.status_code}. It limits heavy downloads: run this again later, it resumes where it stopped.")
-            for chunk in response.iter_bytes(1 << 20):
-                f.write(chunk)
+        try:
+            with httpx.stream("GET", URL.format(month), timeout=60) as response, full.open("wb") as f:
+                if response.status_code != 200:
+                    raise SystemExit(f"{month}: the server answered {response.status_code}. It limits heavy downloads: run this again later, it resumes where it stopped.")
+                for chunk in response.iter_bytes(1 << 20):
+                    f.write(chunk)
+        except httpx.HTTPError as e:
+            full.unlink(missing_ok=True)
+            raise SystemExit(f"{month}: the download failed ({e}). Run this again, it resumes where it stopped.") from None
         # a hash of the row number picks the sample: the same rows on every machine and with any number of threads
         con.execute(f"""COPY (SELECT * EXCLUDE (file_row_number) FROM read_parquet('{full}', file_row_number = true)
                         WHERE hash(file_row_number) % {SAMPLE} = 0 ORDER BY file_row_number) TO '{tmp}' (FORMAT parquet)""")
