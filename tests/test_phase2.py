@@ -112,3 +112,16 @@ def test_pipeline_without_contract_uses_last_good_schema(env):
     observed = env[1].execute(
         "SELECT observed FROM check_results WHERE check_name = 'schema' AND NOT passed").fetchone()[0]
     assert json.loads(observed)["removed"] == ["orders", "revenue_usd"]
+
+
+def test_dates_moving_forward_on_a_rare_schedule_are_not_drift(tmp_path):
+    from datasentinel import detector, store
+    db = store.connect(tmp_path / "state.db")
+    half_year = 182 * 86400
+    for i in range(8):  # eight good runs, six months apart: a median of them would trail by two years
+        run = db.execute("INSERT INTO runs (pipeline, version, status, started_at) VALUES ('p', 1, 'success', 'x')").lastrowid
+        db.execute("INSERT INTO check_results (run_id, check_name, passed, observed, expected) VALUES (?, 'mean_date:d', 1, ?, '')",
+                   (run, 1.3e9 + i * half_year))
+    next_run = 1.3e9 + 8 * half_year
+    assert detector._date_drift(db, "p", "mean_date:d", next_run)["passed"]
+    assert not detector._date_drift(db, "p", "mean_date:d", 0.0)["passed"]  # dates read in the wrong unit land in 1970

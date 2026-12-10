@@ -78,11 +78,12 @@ def _drift(db, pipeline, check, value, band) -> dict:
 
 
 def _date_drift(db, pipeline, check, value) -> dict:
+    # against the last good run, not the median: dates move forward, and a median of runs lags further the rarer the runs
     past = _history(db, pipeline, check)
     if value is None or not past:
         return {"check": check, "passed": True, "observed": value, "expected": "no history yet"}
-    return {"check": check, "passed": abs(value - median(past)) <= MAX_DATE_SHIFT, "observed": value,
-            "expected": f"within a year of {_day(median(past))}, the usual average"}
+    return {"check": check, "passed": abs(value - past[0]) <= MAX_DATE_SHIFT, "observed": value,
+            "expected": f"within a year of {_day(past[0])}, the last good run's average"}
 
 
 def _day(epoch: float) -> str:

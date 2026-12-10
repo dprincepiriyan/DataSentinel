@@ -1,0 +1,716 @@
+{
+ "fixer": "rules",
+ "results": [
+  {
+   "month": "2009-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2009-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2010-01",
+   "expected": "fix",
+   "outcome": "missed fix",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.0,
+   "incidents": [
+    {
+     "id": 1,
+     "breaker_id": 1,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "ESCALATED",
+     "cause": "schema_change",
+     "confidence": null,
+     "explanation": "no replacement found for Start_Lon, Start_Lat, Rate_Code, store_and_forward, End_Lon, End_Lat: quarantined: schema: removed End_Lat, End_Lon, Fare_Amt, Passenger_Count, Payment_Type, Rate_Code, Start_Lat, Start_Lon, Tip_Amt, Tolls_Amt, Total_Amt, Trip_Distance, Trip_Dropoff_DateTime, Trip_Pickup_DateTime, store_and_forward, vendor_name; added dropoff_datetime VARCHAR, dropoff_latitude DOUBLE, dropoff_longitude DOUBLE, fare_amount DOUBLE, passenger_count BIGINT, payment_type VARCHAR, pickup_datetime VARCHAR, pickup_latitude DOUBLE, pickup_longitude DOUBLE, rate_code VARCHAR, store_and_fwd_flag VARCHAR, tip_amount DOUBLE, tolls_amount DOUBLE, total_amount DOUBLE, trip_distance DOUBLE, vendor_id VARCHAR",
+     "created_at": "2026-12-10T13:59:49.121020+00:00",
+     "updated_at": "2026-12-10T13:59:49.125212+00:00",
+     "final_state": "ESCALATED",
+     "fixes": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2010-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2011-01",
+   "expected": "escalate",
+   "outcome": "correctly escalated",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.0,
+   "incidents": [
+    {
+     "id": 2,
+     "breaker_id": 2,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "ESCALATED",
+     "cause": "schema_change",
+     "confidence": null,
+     "explanation": "no replacement found for vendor_name, Trip_Pickup_DateTime, Trip_Dropoff_DateTime, Start_Lon, Start_Lat, Rate_Code, store_and_forward, End_Lon, End_Lat, Payment_Type: BinderException: Binder Error: Referenced column \"vendor_id\" not found in FROM clause!\nCandidate bindings: \"VendorID\", \"tpep_dropoff_datetime\", \"store_and_fwd_flag\", \"passenger_count\", \"improvement_surcharge\"\n\nLINE 1: CREATE OR REPLACE TEMP TABLE _output AS SELECT vendor_id AS vendor_name, pickup_datetime AS Trip_Pickup_Da...\n                                                       ^^^^^^^^^",
+     "created_at": "2026-12-10T13:59:49.288770+00:00",
+     "updated_at": "2026-12-10T13:59:49.292732+00:00",
+     "final_state": "ESCALATED",
+     "fixes": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2011-07",
+   "expected": "fix",
+   "outcome": "fixed",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.8,
+   "incidents": [
+    {
+     "id": 3,
+     "breaker_id": 3,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "RESOLVED",
+     "cause": "schema_change",
+     "confidence": 1.0,
+     "explanation": "Map the new source schema back to the contract: congestion_surcharge <- CAST(source.\"congestion_surcharge\" AS DOUBLE); airport_fee <- CAST(source.\"airport_fee\" AS DOUBLE)",
+     "created_at": "2026-12-10T13:59:49.430610+00:00",
+     "updated_at": "2026-12-10T13:59:49.799610+00:00",
+     "final_state": "RESOLVED",
+     "fixes": [
+      {
+       "attempt": 1,
+       "patch_json": "{\"pipeline\": \"raw_yellow_trips\", \"transform\": \"SELECT source.\\\"VendorID\\\" AS \\\"VendorID\\\",\\n       source.\\\"tpep_pickup_datetime\\\" AS \\\"tpep_pickup_datetime\\\",\\n       source.\\\"tpep_dropoff_datetime\\\" AS \\\"tpep_dropoff_datetime\\\",\\n       source.\\\"passenger_count\\\" AS \\\"passenger_count\\\",\\n       source.\\\"trip_distance\\\" AS \\\"trip_distance\\\",\\n       source.\\\"RatecodeID\\\" AS \\\"RatecodeID\\\",\\n       source.\\\"store_and_fwd_flag\\\" AS \\\"store_and_fwd_flag\\\",\\n       source.\\\"PULocationID\\\" AS \\\"PULocationID\\\",\\n       source.\\\"DOLocationID\\\" AS \\\"DOLocationID\\\",\\n       source.\\\"payment_type\\\" AS \\\"payment_type\\\",\\n       source.\\\"fare_amount\\\" AS \\\"fare_amount\\\",\\n       source.\\\"extra\\\" AS \\\"extra\\\",\\n       source.\\\"mta_tax\\\" AS \\\"mta_tax\\\",\\n       source.\\\"tip_amount\\\" AS \\\"tip_amount\\\",\\n       source.\\\"tolls_amount\\\" AS \\\"tolls_amount\\\",\\n       source.\\\"improvement_surcharge\\\" AS \\\"improvement_surcharge\\\",\\n       source.\\\"total_amount\\\" AS \\\"total_amount\\\",\\n       CAST(source.\\\"congestion_surcharge\\\" AS DOUBLE) AS \\\"congestion_surcharge\\\",\\n       CAST(source.\\\"airport_fee\\\" AS DOUBLE) AS \\\"airport_fee\\\"\\nFROM source\"}",
+       "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_yellow_trips\", \"passed\": true, \"rows\": 15033, \"failures\": [], \"profile\": {\"VendorID\": {\"type\": \"BIGINT\", \"values\": [\"1\", \"2\"]}, \"tpep_pickup_datetime\": {\"type\": \"TIMESTAMP\", \"min\": \"2011-07-01 00:01:00\", \"max\": \"2011-07-31 23:57:44\"}, \"tpep_dropoff_datetime\": {\"type\": \"TIMESTAMP\", \"min\": \"2011-07-01 00:04:48\", \"max\": \"2011-08-01 00:13:30\"}, \"passenger_count\": {\"type\": \"BIGINT\", \"values\": [\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\"]}, \"trip_distance\": {\"type\": \"DOUBLE\", \"min\": \"0.0\", \"max\": \"37.9\", \"avg\": \"2.83288\"}, \"RatecodeID\": {\"type\": \"BIGINT\", \"values\": [\"1\", \"2\", \"3\", \"4\", \"5\", \"99\"]}, \"store_and_fwd_flag\": {\"type\": \"VARCHAR\", \"nulls\": 7444, \"values\": [\"N\", \"Y\"]}, \"PULocationID\": {\"type\": \"BIGINT\", \"min\": \"1\", \"max\": \"265\", \"avg\": \"160.924\"}, \"DOLocationID\": {\"type\": \"BIGINT\", \"min\": \"1\", \"max\": \"265\", \"avg\": \"159.958\"}, \"payment_type\": {\"type\": \"BIGINT\", \"values\": [\"1\", \"2\"]}, \"fare_amount\": {\"type\": \"DOUBLE\", \"min\": \"2.5\", \"max\": \"165.0\", \"avg\": \"10.2789\"}, \"extra\": {\"type\": \"DOUBLE\", \"values\": [\"0.0\", \"0.5\", \"1.0\"]}, \"mta_tax\": {\"type\": \"DOUBLE\", \"values\": [\"0.0\", \"0.5\"]}, \"tip_amount\": {\"type\": \"DOUBLE\", \"min\": \"0.0\", \"max\": \"200.0\", \"avg\": \"0.963999\"}, \"tolls_amount\": {\"type\": \"DOUBLE\", \"min\": \"0.0\", \"max\": \"14.4\", \"avg\": \"0.195905\"}, \"improvement_surcharge\": {\"type\": \"DOUBLE\", \"values\": [\"0.0\"]}, \"total_amount\": {\"type\": \"DOUBLE\", \"min\": \"3.0\", \"max\": \"213.5\", \"avg\": \"12.2565\"}, \"congestion_surcharge\": {\"type\": \"DOUBLE\", \"nulls\": 15033, \"values\": []}, \"airport_fee\": {\"type\": \"DOUBLE\", \"nulls\": 15033, \"values\": []}}}, {\"id\": \"stg_trips\", \"passed\": true, \"rows\": 15033, \"failures\": []}, {\"id\": \"daily_trips\", \"passed\": true, \"rows\": 31, \"failures\": []}, {\"id\": \"payment_mix\", \"passed\": true, \"rows\": 2, \"failures\": []}]}",
+       "passed": 1,
+       "submitted": 1
+      }
+     ],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2012-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2012-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2013-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2013-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2014-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2014-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2015-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2015-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2016-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2016-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2017-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2017-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2018-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2018-07",
+   "expected": "fix",
+   "outcome": "fixed",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.5,
+   "incidents": [
+    {
+     "id": 4,
+     "breaker_id": 4,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "RESOLVED",
+     "cause": "schema_change",
+     "confidence": 1.0,
+     "explanation": "Map the new source schema back to the contract: passenger_count <- CAST(source.\"passenger_count\" AS BIGINT); RatecodeID <- CAST(source.\"RatecodeID\" AS BIGINT); congestion_surcharge <- CAST(source.\"congestion_surcharge\" AS DOUBLE); airport_fee <- CAST(source.\"airport_fee\" AS DOUBLE)",
+     "created_at": "2026-12-10T13:59:50.923228+00:00",
+     "updated_at": "2026-12-10T13:59:51.251773+00:00",
+     "final_state": "RESOLVED",
+     "fixes": [
+      {
+       "attempt": 1,
+       "patch_json": "{\"pipeline\": \"raw_yellow_trips\", \"transform\": \"SELECT source.\\\"VendorID\\\" AS \\\"VendorID\\\",\\n       source.\\\"tpep_pickup_datetime\\\" AS \\\"tpep_pickup_datetime\\\",\\n       source.\\\"tpep_dropoff_datetime\\\" AS \\\"tpep_dropoff_datetime\\\",\\n       CAST(source.\\\"passenger_count\\\" AS BIGINT) AS \\\"passenger_count\\\",\\n       source.\\\"trip_distance\\\" AS \\\"trip_distance\\\",\\n       CAST(source.\\\"RatecodeID\\\" AS BIGINT) AS \\\"RatecodeID\\\",\\n       source.\\\"store_and_fwd_flag\\\" AS \\\"store_and_fwd_flag\\\",\\n       source.\\\"PULocationID\\\" AS \\\"PULocationID\\\",\\n       source.\\\"DOLocationID\\\" AS \\\"DOLocationID\\\",\\n       source.\\\"payment_type\\\" AS \\\"payment_type\\\",\\n       source.\\\"fare_amount\\\" AS \\\"fare_amount\\\",\\n       source.\\\"extra\\\" AS \\\"extra\\\",\\n       source.\\\"mta_tax\\\" AS \\\"mta_tax\\\",\\n       source.\\\"tip_amount\\\" AS \\\"tip_amount\\\",\\n       source.\\\"tolls_amount\\\" AS \\\"tolls_amount\\\",\\n       source.\\\"improvement_surcharge\\\" AS \\\"improvement_surcharge\\\",\\n       source.\\\"total_amount\\\" AS \\\"total_amount\\\",\\n       CAST(source.\\\"congestion_surcharge\\\" AS DOUBLE) AS \\\"congestion_surcharge\\\",\\n       CAST(source.\\\"airport_fee\\\" AS DOUBLE) AS \\\"airport_fee\\\"\\nFROM source\"}",
+       "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_yellow_trips\", \"passed\": true, \"rows\": 8014, \"failures\": [], \"profile\": {\"VendorID\": {\"type\": \"BIGINT\", \"values\": [\"1\", \"2\", \"4\"]}, \"tpep_pickup_datetime\": {\"type\": \"TIMESTAMP\", \"min\": \"2018-07-01 00:00:38\", \"max\": \"2018-07-31 23:52:45\"}, \"tpep_dropoff_datetime\": {\"type\": \"TIMESTAMP\", \"min\": \"2018-07-01 00:13:48\", \"max\": \"2018-08-01 00:07:17\"}, \"passenger_count\": {\"type\": \"BIGINT\", \"values\": [\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\"]}, \"trip_distance\": {\"type\": \"DOUBLE\", \"min\": \"0.0\", \"max\": \"69.5\", \"avg\": \"3.09498\"}, \"RatecodeID\": {\"type\": \"BIGINT\", \"values\": [\"1\", \"2\", \"3\", \"4\", \"5\", \"99\"]}, \"store_and_fwd_flag\": {\"type\": \"VARCHAR\", \"values\": [\"N\", \"Y\"]}, \"PULocationID\": {\"type\": \"BIGINT\", \"min\": \"4\", \"max\": \"265\", \"avg\": \"162.609\"}, \"DOLocationID\": {\"type\": \"BIGINT\", \"min\": \"1\", \"max\": \"265\", \"avg\": \"159.457\"}, \"payment_type\": {\"type\": \"BIGINT\", \"values\": [\"1\", \"2\", \"3\", \"4\"]}, \"fare_amount\": {\"type\": \"DOUBLE\", \"min\": \"-5.0\", \"max\": \"370.0\", \"avg\": \"13.3814\"}, \"extra\": {\"type\": \"DOUBLE\", \"values\": [\"0.0\", \"0.5\", \"1.0\", \"4.5\"]}, \"mta_tax\": {\"type\": \"DOUBLE\", \"values\": [\"-0.5\", \"0.0\", \"0.5\"]}, \"tip_amount\": {\"type\": \"DOUBLE\", \"min\": \"0.0\", \"max\": \"43.96\", \"avg\": \"1.87265\"}, \"tolls_amount\": {\"type\": \"DOUBLE\", \"min\": \"0.0\", \"max\": \"24.4\", \"avg\": \"0.368332\"}, \"improvement_surcharge\": {\"type\": \"DOUBLE\", \"values\": [\"-0.3\", \"0.0\", \"0.3\"]}, \"total_amount\": {\"type\": \"DOUBLE\", \"min\": \"-5.8\", \"max\": \"370.3\", \"avg\": \"16.7611\"}, \"congestion_surcharge\": {\"type\": \"DOUBLE\", \"nulls\": 8014, \"values\": []}, \"airport_fee\": {\"type\": \"DOUBLE\", \"nulls\": 8014, \"values\": []}}}, {\"id\": \"stg_trips\", \"passed\": true, \"rows\": 8014, \"failures\": []}, {\"id\": \"daily_trips\", \"passed\": true, \"rows\": 31, \"failures\": []}, {\"id\": \"payment_mix\", \"passed\": true, \"rows\": 3, \"failures\": []}]}",
+       "passed": 1,
+       "submitted": 1
+      }
+     ],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2019-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2019-07",
+   "expected": "quiet",
+   "outcome": "false alarm",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.0,
+   "incidents": [
+    {
+     "id": 5,
+     "breaker_id": 5,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "ESCALATED",
+     "cause": "bad_values",
+     "confidence": null,
+     "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: quarantined: mean:extra: observed 1.1766, expected between 0.1089 and 0.9798 (median of last 7 good runs: 0.3266)",
+     "created_at": "2026-12-10T13:59:51.577891+00:00",
+     "updated_at": "2026-12-10T13:59:51.578150+00:00",
+     "final_state": "ESCALATED",
+     "fixes": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2020-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2020-02",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2020-03",
+   "expected": "anomaly",
+   "outcome": "correctly escalated",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.0,
+   "incidents": [
+    {
+     "id": 6,
+     "breaker_id": 6,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "ESCALATED",
+     "cause": "volume_anomaly",
+     "confidence": null,
+     "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed volume_anomaly: quarantined: volume: observed 3058, expected between 3206 and 1.282e+04 (median of last 3 good runs: 6412)",
+     "created_at": "2026-12-10T13:59:51.742672+00:00",
+     "updated_at": "2026-12-10T13:59:51.742924+00:00",
+     "final_state": "ESCALATED",
+     "fixes": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2020-04",
+   "expected": "anomaly",
+   "outcome": "correctly escalated",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.0,
+   "incidents": [
+    {
+     "id": 7,
+     "breaker_id": 7,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "ESCALATED",
+     "cause": "volume_anomaly",
+     "confidence": null,
+     "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed volume_anomaly: quarantined: volume: observed 254, expected between 1529 and 6116 (median of last 1 good runs: 3058)",
+     "created_at": "2026-12-10T13:59:51.803067+00:00",
+     "updated_at": "2026-12-10T13:59:51.803311+00:00",
+     "final_state": "ESCALATED",
+     "fixes": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2020-05",
+   "expected": "quiet",
+   "outcome": "false alarm",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.0,
+   "incidents": [
+    {
+     "id": 8,
+     "breaker_id": 8,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "ESCALATED",
+     "cause": "bad_values",
+     "confidence": null,
+     "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: quarantined: mean:tolls_amount: observed 0.5421, expected between 0.04819 and 0.4337 (median of last 1 good runs: 0.1446)",
+     "created_at": "2026-12-10T13:59:51.862252+00:00",
+     "updated_at": "2026-12-10T13:59:51.862510+00:00",
+     "final_state": "ESCALATED",
+     "fixes": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2020-06",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2020-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2021-01",
+   "expected": "quiet",
+   "outcome": "false alarm",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.0,
+   "incidents": [
+    {
+     "id": 9,
+     "breaker_id": 9,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "ESCALATED",
+     "cause": "volume_anomaly",
+     "confidence": null,
+     "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed volume_anomaly: quarantined: volume: observed 1372, expected between 283 and 1132 (median of last 3 good runs: 566)",
+     "created_at": "2026-12-10T13:59:51.995825+00:00",
+     "updated_at": "2026-12-10T13:59:51.996094+00:00",
+     "final_state": "ESCALATED",
+     "fixes": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2021-07",
+   "expected": "quiet",
+   "outcome": "false alarm",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.0,
+   "incidents": [
+    {
+     "id": 10,
+     "breaker_id": 10,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "ESCALATED",
+     "cause": "volume_anomaly",
+     "confidence": null,
+     "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed volume_anomaly: quarantined: volume: observed 2871, expected between 686 and 2744 (median of last 1 good runs: 1372)",
+     "created_at": "2026-12-10T13:59:52.057393+00:00",
+     "updated_at": "2026-12-10T13:59:52.057644+00:00",
+     "final_state": "ESCALATED",
+     "fixes": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2022-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2022-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2023-01",
+   "expected": "quiet",
+   "outcome": "false alarm",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.0,
+   "incidents": [
+    {
+     "id": 11,
+     "breaker_id": 11,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "ESCALATED",
+     "cause": "bad_values",
+     "confidence": null,
+     "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: quarantined: mean:improvement_surcharge: observed 0.9822, expected between 0.09909 and 0.8918 (median of last 3 good runs: 0.2973)",
+     "created_at": "2026-12-10T13:59:52.202119+00:00",
+     "updated_at": "2026-12-10T13:59:52.202388+00:00",
+     "final_state": "ESCALATED",
+     "fixes": [],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2023-07",
+   "expected": "fix",
+   "outcome": "fixed",
+   "cycle": {
+    "raw_yellow_trips": "failed",
+    "stg_trips": "paused",
+    "daily_trips": "paused",
+    "payment_mix": "paused"
+   },
+   "seconds": 0.4,
+   "incidents": [
+    {
+     "id": 12,
+     "breaker_id": 12,
+     "root_pipeline": "raw_yellow_trips",
+     "state": "RESOLVED",
+     "cause": "schema_change",
+     "confidence": 0.91,
+     "explanation": "Map the new source schema back to the contract: VendorID <- CAST(source.\"VendorID\" AS BIGINT); PULocationID <- CAST(source.\"PULocationID\" AS BIGINT); DOLocationID <- CAST(source.\"DOLocationID\" AS BIGINT); airport_fee <- source.\"Airport_fee\"",
+     "created_at": "2026-12-10T13:59:52.264374+00:00",
+     "updated_at": "2026-12-10T13:59:52.555800+00:00",
+     "final_state": "RESOLVED",
+     "fixes": [
+      {
+       "attempt": 1,
+       "patch_json": "{\"pipeline\": \"raw_yellow_trips\", \"transform\": \"SELECT CAST(source.\\\"VendorID\\\" AS BIGINT) AS \\\"VendorID\\\",\\n       source.\\\"tpep_pickup_datetime\\\" AS \\\"tpep_pickup_datetime\\\",\\n       source.\\\"tpep_dropoff_datetime\\\" AS \\\"tpep_dropoff_datetime\\\",\\n       source.\\\"passenger_count\\\" AS \\\"passenger_count\\\",\\n       source.\\\"trip_distance\\\" AS \\\"trip_distance\\\",\\n       source.\\\"RatecodeID\\\" AS \\\"RatecodeID\\\",\\n       source.\\\"store_and_fwd_flag\\\" AS \\\"store_and_fwd_flag\\\",\\n       CAST(source.\\\"PULocationID\\\" AS BIGINT) AS \\\"PULocationID\\\",\\n       CAST(source.\\\"DOLocationID\\\" AS BIGINT) AS \\\"DOLocationID\\\",\\n       source.\\\"payment_type\\\" AS \\\"payment_type\\\",\\n       source.\\\"fare_amount\\\" AS \\\"fare_amount\\\",\\n       source.\\\"extra\\\" AS \\\"extra\\\",\\n       source.\\\"mta_tax\\\" AS \\\"mta_tax\\\",\\n       source.\\\"tip_amount\\\" AS \\\"tip_amount\\\",\\n       source.\\\"tolls_amount\\\" AS \\\"tolls_amount\\\",\\n       source.\\\"improvement_surcharge\\\" AS \\\"improvement_surcharge\\\",\\n       source.\\\"total_amount\\\" AS \\\"total_amount\\\",\\n       source.\\\"congestion_surcharge\\\" AS \\\"congestion_surcharge\\\",\\n       source.\\\"Airport_fee\\\" AS \\\"airport_fee\\\"\\nFROM source\"}",
+       "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_yellow_trips\", \"passed\": true, \"rows\": 2960, \"failures\": [], \"profile\": {\"VendorID\": {\"type\": \"BIGINT\", \"values\": [\"1\", \"2\", \"6\"]}, \"tpep_pickup_datetime\": {\"type\": \"TIMESTAMP\", \"min\": \"2023-07-01 00:01:05\", \"max\": \"2023-07-31 22:48:08\"}, \"tpep_dropoff_datetime\": {\"type\": \"TIMESTAMP\", \"min\": \"2023-07-01 00:26:10\", \"max\": \"2023-07-31 22:55:24\"}, \"passenger_count\": {\"type\": \"BIGINT\", \"nulls\": 89, \"values\": [\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\"]}, \"trip_distance\": {\"type\": \"DOUBLE\", \"min\": \"0.0\", \"max\": \"43.88\", \"avg\": \"3.54228\"}, \"RatecodeID\": {\"type\": \"BIGINT\", \"nulls\": 89, \"values\": [\"1\", \"2\", \"3\", \"4\", \"5\", \"99\"]}, \"store_and_fwd_flag\": {\"type\": \"VARCHAR\", \"nulls\": 89, \"values\": [\"N\", \"Y\"]}, \"PULocationID\": {\"type\": \"BIGINT\", \"min\": \"4\", \"max\": \"265\", \"avg\": \"162.328\"}, \"DOLocationID\": {\"type\": \"BIGINT\", \"min\": \"1\", \"max\": \"265\", \"avg\": \"162.757\"}, \"payment_type\": {\"type\": \"BIGINT\", \"values\": [\"0\", \"1\", \"2\", \"3\", \"4\"]}, \"fare_amount\": {\"type\": \"DOUBLE\", \"min\": \"-70.0\", \"max\": \"325.0\", \"avg\": \"19.6349\"}, \"extra\": {\"type\": \"DOUBLE\", \"min\": \"-5.0\", \"max\": \"12.75\", \"avg\": \"1.56503\"}, \"mta_tax\": {\"type\": \"DOUBLE\", \"values\": [\"-0.5\", \"0.0\", \"0.5\"]}, \"tip_amount\": {\"type\": \"DOUBLE\", \"min\": \"0.0\", \"max\": \"70.0\", \"avg\": \"3.55243\"}, \"tolls_amount\": {\"type\": \"DOUBLE\", \"min\": \"-6.55\", \"max\": \"24.0\", \"avg\": \"0.633733\"}, \"improvement_surcharge\": {\"type\": \"DOUBLE\", \"values\": [\"-1.0\", \"0.3\", \"1.0\"]}, \"total_amount\": {\"type\": \"DOUBLE\", \"min\": \"-85.55\", \"max\": \"420.0\", \"avg\": \"28.6521\"}, \"congestion_surcharge\": {\"type\": \"DOUBLE\", \"nulls\": 89, \"values\": [\"-2.5\", \"0.0\", \"2.5\"]}, \"airport_fee\": {\"type\": \"DOUBLE\", \"nulls\": 89, \"values\": [\"-1.75\", \"0.0\", \"1.75\"]}}}, {\"id\": \"stg_trips\", \"passed\": true, \"rows\": 2960, \"failures\": []}, {\"id\": \"daily_trips\", \"passed\": true, \"rows\": 31, \"failures\": []}, {\"id\": \"payment_mix\", \"passed\": true, \"rows\": 3, \"failures\": []}]}",
+       "passed": 1,
+       "submitted": 1
+      }
+     ],
+     "steps": []
+    }
+   ]
+  },
+  {
+   "month": "2024-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2024-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2025-01",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  },
+  {
+   "month": "2025-07",
+   "expected": "quiet",
+   "outcome": "quiet",
+   "cycle": {
+    "raw_yellow_trips": "success",
+    "stg_trips": "success",
+    "daily_trips": "success",
+    "payment_mix": "success"
+   },
+   "seconds": 0.0,
+   "incidents": []
+  }
+ ]
+}

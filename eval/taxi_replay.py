@@ -19,7 +19,7 @@ from pathlib import Path
 
 import duckdb
 
-from datasentinel import deploy, incidents, lineage, llm, registry, rules_fixer, runner, store, tools
+from datasentinel import deploy, detector, incidents, lineage, llm, registry, rules_fixer, runner, store, tools
 from demo import nyc_taxi
 from eval import taxi_labels
 from eval.run_eval import _agent, _same, _tables
@@ -97,22 +97,28 @@ def _score(label: dict, new: list[dict], d: Path, db, con, pipelines: dict) -> s
 
 
 def _respond(label: dict, d: Path, db, con) -> None:
-    """Do what a competent engineer would have done this month, then make sure everything runs again."""
+    """Do what a competent engineer would have done this month, then make sure everything runs again.
+
+    Wherever only drift checks failed, the data is right (the labels say what the source really sent), so they accept
+    it: the planned response to a real anomaly, and how a person dismisses a false alarm.
+    """
     if label["kind"] in ("fix", "escalate"):
         _apply(d, label["golden"])
-    if label["kind"] == "anomaly":  # the drop or jump is real: accept it wherever only drift failed
-        for i in db.execute("SELECT i.id, i.root_pipeline, b.run_id FROM incidents i JOIN breakers b ON b.id = i.breaker_id WHERE i.state = 'ESCALATED'"
-                            " AND i.id NOT IN (SELECT incident_id FROM acceptances)").fetchall():
-            db.execute("INSERT INTO acceptances (incident_id, pipeline, run_id, decided_by, requested_at) VALUES (?, ?, ?, 'replay', ?)",
-                       (i["id"], i["root_pipeline"], i["run_id"], store.now()))
+    for _ in range(4):  # each round can unblock the next pipeline down the chain
+        for i in db.execute("""SELECT i.id, i.root_pipeline, b.run_id FROM incidents i JOIN breakers b ON b.id = i.breaker_id
+                               WHERE i.state = 'ESCALATED' AND i.id NOT IN (SELECT incident_id FROM acceptances)""").fetchall():
+            if detector.only_drift([r[0] for r in db.execute("SELECT check_name FROM check_results WHERE run_id = ? AND NOT passed", (i["run_id"],))]):
+                db.execute("INSERT INTO acceptances (incident_id, pipeline, run_id, decided_by, requested_at) VALUES (?, ?, ?, 'replay', ?)",
+                           (i["id"], i["root_pipeline"], i["run_id"], store.now()))
         db.commit()
         deploy.step(d / "pipelines", con, db, d / "landing")
-    for _ in range(3):  # each round can unblock the next pipeline down the chain
         if not runner.open_breakers(db):
             return
-        _cycle(d, db, con)
+        pipelines, _ = _cycle(d, db, con)
         incidents.sync(db)
-    raise RuntimeError(f"the labelled response did not make the pipelines run again: {runner.open_breakers(db)}")
+        tools.remediate(db, con, pipelines, rules_fixer.fix, "rules")  # not scored: only to bring new incidents to a decision
+    errors = [db.execute("SELECT error FROM runs WHERE pipeline = ? ORDER BY id DESC", (pid,)).fetchone()[0] for pid in runner.open_breakers(db)]
+    raise RuntimeError(f"the labelled response did not make the pipelines run again: {errors}")
 
 
 def summary(name: str, results: list[dict]) -> str:
