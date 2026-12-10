@@ -98,23 +98,24 @@ Both models still miss dates that arrive as numbers (`type_change`, `two_changes
 
 The scenarios above are synthetic. To test DataSentinel on changes nobody made up, it replays New York City's public yellow taxi files from 2009 to 2025 (January and July of each year, plus every month of early 2020) through the pipelines a customer's engineer would have written in January 2009: a raw table, a staging table, and two reports. The files really changed over those years. Expected outcomes for every month were written from the data and [committed before the first run](eval/taxi_labels.py).
 
-| Month | What really changed | Expected | Rules fixer |
-|---|---|---|---|
-| 2010-01 | Every column renamed; payment types cut to 3 letters (`CASH` → `CAS`) | fix | missed (names too different) |
-| 2011-01 | New layout: coordinates replaced by zones, payment types now numbers | escalate | escalated |
-| 2011-07 | Empty fee columns lose their type | fix | fixed |
-| 2018-07 | Passenger count and rate code arrive as decimals | fix | fixed |
-| 2020-03, 04 | Lockdown: trips fall by half, then by 92% | alert, then accept | alerted twice |
-| 2023-07 | Zone IDs arrive as smaller integers; `airport_fee` gains a capital A | fix | fixed |
+| Month | What really changed | Expected | Rules fixer | Agent (`qwen3:8b`, `qwen3:14b`) |
+|---|---|---|---|---|
+| 2010-01 | Every column renamed; payment types cut to 3 letters (`CASH` → `CAS`) | fix | missed: names too different | missed: renames right, stuck on the payment codes |
+| 2011-01 | New layout: coordinates replaced by zones, payment types now numbers | escalate | escalated | escalated |
+| 2011-07 | Empty fee columns lose their type | fix | fixed | fixed |
+| 2018-07 | Passenger count and rate code arrive as decimals | fix | fixed | fixed |
+| 2020-03, 04 | Lockdown: trips fall by half, then by 92% | alert, then accept | alerted twice | alerted twice |
+| 2023-07 | Zone IDs arrive as smaller integers; `airport_fee` gains a capital A | fix | fixed | fixed |
 
-- **Real changes handled right: 6 of 7. Wrong fixes: 0.**
-- **False alarms: 5 in 32 months where the labels say nothing changed.** Two point at real fee changes the labels missed: New York's congestion surcharge in 2019, and the improvement surcharge rising from $0.30 to $1.00 in December 2022. Two are the recovery after the lockdown, when trips doubled. One comes from the small sample (375 trips in May 2020 make the average toll jumpy).
+- **Real changes handled right: 6 of 7, for all three fixers. Wrong fixes: 0.**
+- **2010 is where they differ.** The rules can't match `Start_Lon` to `pickup_longitude`. Both models mapped every renamed column, and `qwen3:14b` added the right casts on its second try. The sandbox then showed the payment report collapsing to one row, because of the truncated codes, and both models escalated with sandbox runs to spare, without looking at the payment values. The sandbox kept a half-right fix from shipping.
+- **False alarms: 5 in 32 months where the labels say nothing changed**, the same for every fixer because they come from the checks. Two point at real fee changes the labels missed: New York's congestion surcharge in 2019, and the improvement surcharge rising from $0.30 to $1.00 in December 2022. Two are the recovery after the lockdown, when trips doubled. One comes from the small sample (375 trips in May 2020 make the average toll jumpy).
 
 The replay found two things the synthetic tests never could. The date check compared with the median of past runs, which lags behind on pipelines that run rarely; it now compares with the last good run. And one real change, such as a lockdown, made every later run fail its drift checks forever; a person can now accept an escalated drift incident as the new normal, and the checks of that pipeline and everything downstream restart from it.
 
 ```bash
 python -m demo.nyc_taxi prepare            # one-off: downloads about 6 GB, keeps a 0.1% sample (about 2 MB)
-python -m eval.taxi_replay --fixer rules   # about a minute
+python -m eval.taxi_replay --fixer rules   # about a minute; --fixer agent takes 30 to 40 minutes on an L4
 ```
 
 The warehouse is `data/warehouse.duckdb` (schemas `raw`, `staging`, `marts`). Run history and pipeline versions are in `data/state.db`.
