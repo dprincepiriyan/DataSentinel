@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from datasentinel import agent, llm
+from datasentinel import agent, llm, rules_fixer
 from eval.run_eval import run_scenario, summary
 from tests.test_phase5 import ScriptedModel, call
 
@@ -79,3 +79,24 @@ def test_model_must_be_downloaded_to_count_as_available(monkeypatch):
     assert not llm.available()
     models.append({"id": llm.MODEL})
     assert llm.available()
+
+
+def test_taxi_replay_scores_and_recovers_each_month(tmp_path, monkeypatch):
+    import duckdb
+    from demo import nyc_taxi
+    from eval import taxi_labels, taxi_replay
+    cols = ", ".join(f"{'NULL' if t == 'DOUBLE' and c in ('Rate_Code', 'store_and_forward', 'mta_tax') else {'VARCHAR': repr('x'), 'BIGINT': '1', 'DOUBLE': '2.5'}[t]}::{t} AS {c}"
+                     for c, t in nyc_taxi.RAW_2009.items() if c not in ("Trip_Pickup_DateTime", "Trip_Dropoff_DateTime", "Payment_Type"))
+    month = lambda n, extra="": f"""SELECT {cols}, '2009-01-0' || (i % 9 + 1) || ' 10:00:00' AS Trip_Pickup_DateTime,
+        '2009-01-0' || (i % 9 + 1) || ' 10:20:00' AS Trip_Dropoff_DateTime, 'Cash' AS Payment_Type {extra} FROM range({n}) t(i)"""  # noqa: E731
+    con = duckdb.connect()
+    for name, sql in {"2009-01": month(200), "2009-07": month(210), "2010-01": month(200), "2010-07": month(30)}.items():
+        con.execute(f"COPY ({sql}) TO '{tmp_path}/yellow_{name}.parquet'")
+    con.execute(f"COPY (SELECT * RENAME (Fare_Amt AS fare_amount) FROM '{tmp_path}/yellow_2010-01.parquet') TO '{tmp_path}/yellow_2010-01.parquet'")
+    golden = "SELECT * RENAME (fare_amount AS Fare_Amt) FROM source"
+    monkeypatch.setattr(taxi_replay, "SAMPLES", tmp_path)
+    monkeypatch.setattr(taxi_labels, "LABELS", {"2010-01": {"kind": "fix", "root": "raw_yellow_trips", "golden": {"raw_yellow_trips": {"transform": golden}}},
+                                                "2010-07": {"kind": "anomaly", "root": "raw_yellow_trips"}})
+    results = taxi_replay.run(rules_fixer.fix, "rules", ["2009-01", "2009-07", "2010-01", "2010-07"], log=lambda *a: None)
+    assert [r["outcome"] for r in results] == ["quiet", "quiet", "fixed", "correctly escalated"]
+    assert "Real changes handled right: 2/2" in taxi_replay.summary("rules", results)
