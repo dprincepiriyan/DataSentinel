@@ -1,6 +1,6 @@
 """Customer A: NYC yellow taxi trips, the city's real public data, replayed month by month.
 
-    python -m demo.nyc_taxi prepare [--out data/nyc_taxi/samples]   # one-off download, about 6 GB, keeps about 40 MB
+    python -m demo.nyc_taxi prepare [--out data/nyc_taxi/samples]   # one-off download, about 6 GB, keeps about 2 MB
     python -m demo.nyc_taxi onboard [--pipelines data/nyc_taxi/pipelines]  # the pipelines, as written in January 2009
 
 The files really changed over the years (renamed columns, coordinates replaced by zone IDs, types flipping between
@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import duckdb
+import httpx
 
 from datasentinel import registry
 
@@ -26,17 +27,21 @@ SAMPLE = 1000  # keep 1 row in this many: small enough to replay quickly, and ro
 def prepare(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect()
-    con.execute("INSTALL httpfs; LOAD httpfs")
     for month in MONTHS:
         path = out / f"yellow_{month}.parquet"
         if path.exists():
             continue
-        tmp = path.with_suffix(".tmp")
-        try:  # a hash of the row number picks the sample: the same rows on every machine and with any number of threads
-            con.execute(f"""COPY (SELECT * EXCLUDE (file_row_number) FROM read_parquet('{URL.format(month)}', file_row_number = true)
-                            WHERE hash(file_row_number) % {SAMPLE} = 0 ORDER BY file_row_number) TO '{tmp}' (FORMAT parquet)""")
-        except duckdb.HTTPException as e:
-            raise SystemExit(f"{month}: the server refused ({e}). It limits heavy downloads: run this again later, it resumes where it stopped.") from None
+        full, tmp = path.with_suffix(".full"), path.with_suffix(".tmp")
+        # one plain download per file: reading it remotely makes hundreds of small requests, which the server blocks
+        with httpx.stream("GET", URL.format(month), timeout=60) as response, full.open("wb") as f:
+            if response.status_code != 200:
+                raise SystemExit(f"{month}: the server answered {response.status_code}. It limits heavy downloads: run this again later, it resumes where it stopped.")
+            for chunk in response.iter_bytes(1 << 20):
+                f.write(chunk)
+        # a hash of the row number picks the sample: the same rows on every machine and with any number of threads
+        con.execute(f"""COPY (SELECT * EXCLUDE (file_row_number) FROM read_parquet('{full}', file_row_number = true)
+                        WHERE hash(file_row_number) % {SAMPLE} = 0 ORDER BY file_row_number) TO '{tmp}' (FORMAT parquet)""")
+        full.unlink()
         tmp.rename(path)
         print(month, con.execute(f"SELECT count(*) FROM '{path}'").fetchone()[0], "rows", flush=True)
         time.sleep(PAUSE)
