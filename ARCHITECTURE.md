@@ -129,7 +129,7 @@ The first message is a **briefing**: the incident (failed checks, error, impact 
 | `get_pipeline(pipeline)` | Definition: source, depends_on, target, contract, transform SQL | none |
 | `get_schema_diff(pipeline)` | Expected (contract or last good run) vs. observed schema of the latest run. For a raw pipeline that is the landed batch, so it works even when the SQL crashed on it | none |
 | `query_sample(sql)` | One read-only SELECT on copies: `quarantined`, `last_good` and all upstream tables (20 rows max) | none (locked copy) |
-| `run_sandbox(transform)` | Validates the SQL as a patch, runs it and everything downstream on copies, returns a numbered attempt: either "passed", or what failed plus a profile of the output it produced | none (isolated) |
+| `run_sandbox(transform)` | Validates the SQL as a patch, runs it and everything downstream on copies, returns a numbered attempt: either "passed", or what failed plus a profile of the output it produced, the columns whose values differ from the last good data (codes cut short, capitals), and a hint when a column only needs a cast | none (isolated) |
 | `submit_fix(attempt, cause, confidence, explanation)` | Accepted only if that attempt **passed** the sandbox. The model never retypes the patch | moves incident to `TESTED` |
 | `escalate(reason, cause)` | Hands the incident to a human with the agent's findings | moves incident to `ESCALATED` |
 

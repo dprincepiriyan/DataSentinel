@@ -189,3 +189,14 @@ def test_trailing_semicolon_and_wrong_type_hint(env):
     assert len(outputs[0]["rows"]) == 2
     assert "TIMESTAMP WITH TIME ZONE" in outputs[1]["failures"][0] and "CAST" in outputs[1]["hint"]
     assert outputs[2]["passed"] is True
+
+
+def test_failed_attempt_shows_which_values_changed(env, monkeypatch):
+    monkeypatch.setitem(mock_sources.BREAKS, "method_upper", ("payments", lambda rs: [{**r, "method": r["method"].upper()} for r in rs]))
+    model = ScriptedModel({"tool_calls": [call("run_sandbox", transform="SELECT * FROM source")]},
+                          {"tool_calls": [call("run_sandbox", transform="SELECT * REPLACE (lower(method) AS method) FROM source")]})
+    _, steps = run_agent(env, "method_upper", model)
+    first, second = (json.loads(s["output_json"]) for s in steps[:2])
+    assert first["values_differ_from_last_good"] == {"method": {"last_good": ["bank_transfer", "card", "wallet"],
+                                                                "your_output": ["BANK_TRANSFER", "CARD", "WALLET"]}}
+    assert second["passed"] is True

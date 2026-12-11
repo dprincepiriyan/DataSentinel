@@ -102,9 +102,22 @@ def _run_sandbox(ctx, transform):
     # small models read "TIMESTAMP -> TIMESTAMP WITH TIME ZONE" as a dead end rather than a missing cast
     hint = {"hint": "a column came out as the wrong type: wrap the whole expression in CAST(... AS <the type before ->>)"} \
         if failed and any("type changed" in f for f in failed["failures"]) else {}
+    output = tested[0].get("profile") if tested else None
+    changed = _values_changed(ctx, output) if failed and output else {}
     return {**hint, "attempt": attempt, "passed": False, "runs_left": MAX_SANDBOX_RUNS - attempt,
             **({"failed_pipeline": failed["id"], "failures": failed["failures"]} if failed else {"error": report["error"]}),
-            **({"your_output": tested[0]["profile"]} if tested and "profile" in tested[0] else {})}
+            # small models don't compare value lists across the conversation by themselves: a failure caused by
+            # values (codes cut short, capitals) looks like a dead end unless they see what changed
+            **({"values_differ_from_last_good": changed, "values_hint": "if these mean the same thing, map them back in your SELECT"} if changed else {}),
+            **({"your_output": output} if output else {})}
+
+
+def _values_changed(ctx, output: dict) -> dict:
+    """Columns with few distinct values whose values differ from the last good data: {column: {last_good, your_output}}."""
+    profiles = tools.get_profiles(ctx)
+    good = profiles.get("last_good", {}) if isinstance(profiles, dict) else {}  # not a dict when profiles are switched off
+    return {c: {"last_good": g["values"], "your_output": output[c]["values"]} for c, g in good.items()
+            if "values" in g and "values" in output.get(c, {}) and set(g["values"]) != set(output[c]["values"])}
 
 
 HANDLERS = {
