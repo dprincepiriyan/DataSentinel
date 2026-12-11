@@ -171,7 +171,8 @@ def main() -> int:
     parser.add_argument("--held-out", action="store_true", help="run the held-out scenarios instead of the 12 development ones")
     parser.add_argument("--generated", type=int, metavar="N", help="run N generated scenarios instead (see eval/generated.py)")
     parser.add_argument("--seed", type=int, default=7, help="which generated scenarios")
-    parser.add_argument("--repeat", type=int, default=1, help="run everything this many times")
+    parser.add_argument("--repeat", type=int, default=1, help="run everything this many times, each with its own model seed")
+    parser.add_argument("--first-run", type=int, default=0, help="number (and seed) of the first run, to split repeats across machines")
     parser.add_argument("--ablate", choices=["one-try", "no-profiles"],
                         help="switch off part of the agent to measure what it adds: retries after a failed sandbox run, or the data profiles")
     parser.add_argument("--out", type=Path, help="JSON file for the results and full agent traces")
@@ -185,17 +186,18 @@ def main() -> int:
         return 1
     name = llm.MODEL if args.fixer == "agent" else "rules"
     suffix = f"-generated{args.generated}" if args.generated else "-held-out" if args.held_out else ""
-    suffix += (f"-x{args.repeat}" if args.repeat > 1 else "") + (f"-{args.ablate}" if args.ablate else "")
+    suffix += (f"-x{args.repeat}" if args.repeat > 1 else "") + (f"-run{args.first_run}" if args.first_run else "") + (f"-{args.ablate}" if args.ablate else "")
     specs = generated.scenarios(args.generated, args.seed) if args.generated else {}
     out = args.out or Path("eval/results") / f"{name.replace(':', '-').replace('/', '-')}{suffix}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     results = []
-    for run in range(args.repeat):
+    for run in range(args.first_run, args.first_run + args.repeat):
+        llm.SAMPLING["seed"] = run  # the same seed would mostly repeat the same answers, hiding the real spread
         for scenario in args.only or specs or (HELD_OUT if args.held_out else SCENARIOS):
             results.append({**run_scenario(scenario, _agent if args.fixer == "agent" else rules_fixer.fix, args.fixer, specs.get(scenario)), "run": run})
             print(f"{scenario}: {results[-1]['outcome']} ({results[-1]['seconds']}s)", flush=True)
             out.write_text(json.dumps({"fixer": name, "results": results}, indent=1))  # after each one, so a lost session keeps its results
-    print(f"\n## {name}{suffix}\n\n{summary([r for r in results if r['run'] == 0])}\n{spread(results)}\n\nsaved to {out}")
+    print(f"\n## {name}{suffix}\n\n{summary([r for r in results if r['run'] == args.first_run])}\n{spread(results)}\n\nsaved to {out}")
     return 0
 
 
