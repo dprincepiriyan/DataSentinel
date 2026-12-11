@@ -47,6 +47,8 @@ CONTRACTS = {  # pipeline id: expected columns (DuckDB types) and rules; checked
                    "amount_local": MONEY, "amount_usd": MONEY},
 }
 
+UNIQUE = {"raw_inventory": ["product_id", "warehouse"]}  # rows only unique by these columns together
+
 STAGING = {  # name: select list; every staging model dedupes or casts its raw table
     "customers": "customer_id, name, lower(email) AS email, region, tier, CAST(signup_date AS DATE) AS signup_date",
     "orders": "order_id, customer_id, status, currency, CAST(created_at AS TIMESTAMP) AS created_at",
@@ -172,7 +174,7 @@ def pipelines(crm_path: Path, api_base: str) -> list[dict]:
                         "target": f"marts.{name}_{region}", "owner": "analytics-team", "criticality": "low"})
     for p in out:
         if p["id"] in CONTRACTS:
-            p["contract"] = {"columns": CONTRACTS[p["id"]]}
+            p["contract"] = {"columns": CONTRACTS[p["id"]], **({"unique": UNIQUE[p["id"]]} if p["id"] in UNIQUE else {})}
     return out
 
 

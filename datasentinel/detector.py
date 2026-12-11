@@ -130,6 +130,11 @@ def check(con, db, p: dict, table: str) -> tuple[dict, list[dict]]:
         results.append({"check": "schema", "passed": not (d["removed"] or d["type_changed"]),
                         "observed": json.dumps(d), "expected": "no removed or retyped columns"})
 
+    key = p.get("contract", {}).get("unique", [])  # rows unique by several columns together, e.g. product and warehouse
+    if key and set(key) <= observed.keys():
+        n = con.execute(f"SELECT count(*) - count(DISTINCT ({', '.join(map(ident, key))})) FROM {table}").fetchone()[0]
+        results.append({"check": f"unique:{'+'.join(key)}", "passed": n == 0, "observed": f"{n} duplicates", "expected": "0 duplicates"})
+
     rows = con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
     results.append({"check": "row_count", "passed": rows >= 1, "observed": rows, "expected": ">= 1"})
     results.append(_drift(db, p["id"], "volume", rows, VOLUME_BAND))

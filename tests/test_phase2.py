@@ -125,3 +125,15 @@ def test_dates_moving_forward_on_a_rare_schedule_are_not_drift(tmp_path):
     next_run = 1.3e9 + 8 * half_year
     assert detector._date_drift(db, "p", "mean_date:d", next_run)["passed"]
     assert not detector._date_drift(db, "p", "mean_date:d", 0.0)["passed"]  # dates read in the wrong unit land in 1970
+
+
+def test_rows_unique_by_several_columns_together(tmp_path):
+    import duckdb
+    from datasentinel import detector, store
+    db, con = store.connect(tmp_path / "state.db"), duckdb.connect()
+    p = {"id": "inv", "contract": {"columns": {}, "unique": ["product_id", "warehouse"]}}
+    con.execute("CREATE TABLE t AS SELECT * FROM (VALUES ('P1', 'WH-EU'), ('P1', 'WH-NA'), ('P2', 'WH-EU')) v(product_id, warehouse)")
+    assert all(r["passed"] for r in detector.check(con, db, p, "t")[1] if r["check"].startswith("unique"))
+    con.execute("INSERT INTO t VALUES ('P1', 'WH-EU')")
+    (dup,) = [r for r in detector.check(con, db, p, "t")[1] if r["check"].startswith("unique")]
+    assert dup == {"check": "unique:product_id+warehouse", "passed": False, "observed": "1 duplicates", "expected": "0 duplicates"}
