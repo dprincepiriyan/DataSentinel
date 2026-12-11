@@ -100,3 +100,13 @@ def test_taxi_replay_scores_and_recovers_each_month(tmp_path, monkeypatch):
     results = taxi_replay.run(rules_fixer.fix, "rules", ["2009-01", "2009-07", "2010-01", "2010-07"], log=lambda *a: None)
     assert [r["outcome"] for r in results] == ["quiet", "quiet", "fixed", "correctly escalated"]
     assert "Real changes handled right: 2/2" in taxi_replay.summary("rules", results)
+
+
+def test_generated_scenarios_cover_every_kind_and_score_consistently():
+    from eval import generated
+    specs = generated.scenarios(len(generated.KINDS), seed=1)  # round robin: one of each kind
+    assert {name.split(":")[0] for name in specs} == set(generated.KINDS)
+    assert specs == generated.scenarios(len(generated.KINDS), seed=1)  # same seed, same scenarios
+    for name, spec in specs.items():
+        outcome = run_scenario(name, rules_fixer.fix, "rules", spec)["outcome"]
+        assert outcome in (("fixed", "missed") if spec[2] else ("correctly escalated", "undetected")), (name, outcome)

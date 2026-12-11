@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from datasentinel import agent, connectors, deploy, incidents, lineage, llm, registry, rules_fixer, runner, store, tools
 from demo import generate, mock_sources
+from eval import generated
 
 BAD_SQL = ("fct_orders", "i.unit_price", "i.price")  # a "developer" deploys a typo
 SCENARIOS = {  # name: (source breaks, accepted causes, can a patch restore the data?)
@@ -64,8 +65,8 @@ def _same(a: dict, b: dict) -> bool:
     return all(len(a[t][1]) == len(b[t][1]) and all(equal(x, y) for r, s in zip(a[t][1], b[t][1]) for x, y in zip(r, s)) for t in a)
 
 
-def run_scenario(name: str, fixer, source: str) -> dict:
-    breaks, causes, fixable = (SCENARIOS | HELD_OUT)[name]
+def run_scenario(name: str, fixer, source: str, spec: tuple | None = None) -> dict:
+    breaks, causes, fixable = spec or (SCENARIOS | HELD_OUT)[name]
     connectors.http = TestClient(mock_sources.app)
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -94,7 +95,11 @@ def run_scenario(name: str, fixer, source: str) -> dict:
             started = time.time()
             tools.remediate(db, con, pipelines, fixer, source)
             seconds = time.time() - started
-            (inc,) = db.execute("SELECT * FROM incidents").fetchall()  # each scenario has exactly one root failure
+            found = db.execute("SELECT * FROM incidents ORDER BY id").fetchall()  # one root failure per scenario
+            if not found:
+                return {"scenario": name, "fixable": fixable, "outcome": "undetected", "cause_correct": False, "seconds": 0,
+                        "tool_calls": 0, "fixes": [], "steps": [], "cause": None}
+            inc = found[0]
 
             deploy.step(d / "pipelines", con, db, d / "landing")
             db.execute("UPDATE approvals SET decision = 'approved', decided_by = 'eval' WHERE decision IS NULL")
@@ -145,8 +150,18 @@ def summary(results: list[dict]) -> str:
         "", f"- Correct outcome: {count['fixed'] + count['correctly escalated']}/{n}",
         f"- Fixed: {count['fixed']}/{fixable} fixable; correctly escalated: {count['correctly escalated']}/{n - fixable} unfixable",
         f"- Correct cause: {sum(r['cause_correct'] for r in results)}/{n}",
-        f"- False fixes: {count['false fix']}; errors: {count['error']}",
+        f"- False fixes: {count['false fix']}; errors: {count['error']}; undetected: {count['undetected']}",
     ])
+
+
+def spread(results: list[dict]) -> str:
+    """Correct outcomes per repeat, and their range: a sampled model doesn't answer the same way every time."""
+    runs = sorted({r.get("run", 0) for r in results})
+    right = [sum(r["outcome"] in ("fixed", "correctly escalated") for r in results if r.get("run", 0) == k) for k in runs]
+    false = [sum(r["outcome"] == "false fix" for r in results if r.get("run", 0) == k) for k in runs]
+    n = len(results) // len(runs)
+    return (f"- Over {len(runs)} runs: correct outcome {', '.join(map(str, right))} of {n} (mean {sum(right) / len(runs):.1f},"
+            f" range {min(right)}-{max(right)}); false fixes {', '.join(map(str, false))}")
 
 
 def main() -> int:
@@ -154,21 +169,33 @@ def main() -> int:
     parser.add_argument("--fixer", choices=["agent", "rules"], required=True)
     parser.add_argument("--only", nargs="+", choices=[*SCENARIOS, *HELD_OUT], metavar="SCENARIO")
     parser.add_argument("--held-out", action="store_true", help="run the held-out scenarios instead of the 12 development ones")
+    parser.add_argument("--generated", type=int, metavar="N", help="run N generated scenarios instead (see eval/generated.py)")
+    parser.add_argument("--seed", type=int, default=7, help="which generated scenarios")
+    parser.add_argument("--repeat", type=int, default=1, help="run everything this many times")
+    parser.add_argument("--ablate", choices=["one-try", "no-profiles"],
+                        help="switch off part of the agent to measure what it adds: retries after a failed sandbox run, or the data profiles")
     parser.add_argument("--out", type=Path, help="JSON file for the results and full agent traces")
     args = parser.parse_args()
+    if args.ablate == "one-try":
+        agent.MAX_SANDBOX_RUNS = 1
+    elif args.ablate == "no-profiles":
+        tools.get_profiles = lambda ctx: "not available in this run"
     if args.fixer == "agent" and not llm.available():
         print(f"model {llm.MODEL} is not available at {llm.BASE_URL}")
         return 1
     name = llm.MODEL if args.fixer == "agent" else "rules"
-    suffix = "-held-out" if args.held_out else ""
+    suffix = f"-generated{args.generated}" if args.generated else "-held-out" if args.held_out else ""
+    suffix += (f"-x{args.repeat}" if args.repeat > 1 else "") + (f"-{args.ablate}" if args.ablate else "")
+    specs = generated.scenarios(args.generated, args.seed) if args.generated else {}
     out = args.out or Path("eval/results") / f"{name.replace(':', '-').replace('/', '-')}{suffix}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     results = []
-    for scenario in args.only or (HELD_OUT if args.held_out else SCENARIOS):
-        results.append(run_scenario(scenario, _agent if args.fixer == "agent" else rules_fixer.fix, args.fixer))
-        print(f"{scenario}: {results[-1]['outcome']} ({results[-1]['seconds']}s)", flush=True)
-        out.write_text(json.dumps({"fixer": name, "results": results}, indent=1))  # after each one, so a lost session keeps its results
-    print(f"\n## {name}{suffix}\n\n{summary(results)}\n\nsaved to {out}")
+    for run in range(args.repeat):
+        for scenario in args.only or specs or (HELD_OUT if args.held_out else SCENARIOS):
+            results.append({**run_scenario(scenario, _agent if args.fixer == "agent" else rules_fixer.fix, args.fixer, specs.get(scenario)), "run": run})
+            print(f"{scenario}: {results[-1]['outcome']} ({results[-1]['seconds']}s)", flush=True)
+            out.write_text(json.dumps({"fixer": name, "results": results}, indent=1))  # after each one, so a lost session keeps its results
+    print(f"\n## {name}{suffix}\n\n{summary([r for r in results if r['run'] == 0])}\n{spread(results)}\n\nsaved to {out}")
     return 0
 
 
