@@ -16,8 +16,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 4 (done):** incidents, remediation tools, patch validation, a locked sandbox that tests a fix on the whole downstream chain, and a rule-based fixer as the baseline.
 - **Phase 5 (done):** an LLM remediation agent (tool-use loop, budgets, full trace) on a free open model through Ollama. It repairs renamed fields, restructured JSON, unit changes, duplicates, a broken transform and wrong currency codes end to end, and has never shipped a wrong fix in the evaluation. A human approves every fix it writes.
 - **Phase 6 (done):** approval policy, incident UI, versioned deploys, recovery in one transaction, validation, and automatic rollback.
-- **Phase 7 (done):** 12 scenarios, each scored by comparing the recovered tables with the original data, plus 6 held-out ones that were never used to tune the agent. Results are below.
-- **Real data (in progress):** replaying 15 years of NYC taxi files, with expected outcomes written before the run. First results below.
+- **Phase 7 (done):** 12 development and 6 held-out scenarios, 48 generated ones never seen by the agent, repeated runs and ablations, each scored by comparing the recovered tables with the original data. Results are below.
+- **Real data (done for review):** 15 years of NYC taxi files replayed month by month, with expected outcomes written before the run. Results below.
 
 
 ## Quickstart
@@ -74,25 +74,47 @@ Any OpenAI-compatible endpoint works: set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_A
 
 ### Evaluation
 
-| | Rules fixer | Agent, `qwen3:8b` | Agent, `qwen3:14b` |
-|---|---|---|---|
-| Right outcome, 12 development scenarios | 8/12 | 9/12 | **10/12** |
-| Right outcome, 6 held-out scenarios | 2/6 | **5/6** | **5/6** |
-| Fixed, of 12 fixable (both sets) | 4 | 8 | **9** |
-| Correctly escalated, of 6 unfixable | 6/6 | 6/6 | 6/6 |
-| False fixes (wrong data deployed) | 0 | **0** | **0** |
+Every fix is approved, deployed, and the recovered tables are compared with the data from before the break. A fix that passes every check but changes the data counts as a **false fix**. Unfixable breaks (data really gone) should be escalated, not "fixed".
 
-Each fix is deployed and the recovered tables are compared with the data from before the break; a fix that passes every check but changes the data counts as a false fix. The held-out row is the honest one: the rules fixer only knows the breaks it was written for, while the agent fixed 3 of the 4 fixable ones it had never seen. When the agent isn't sure it hands the incident to a human, so its misses cost time, not data.
+| | Rules | Agent, `qwen3:8b` | Agent, `qwen3:14b` | **Rules first, then the agent** |
+|---|---|---|---|---|
+| 12 development scenarios | 8/12 | 9/12 | 10/12 | 11/12 (8b), **12/12** (14b) |
+| 6 held-out scenarios, never used for tuning | 2/6 | 6/6 | 6/6 | 6/6 |
+| **48 generated scenarios, never seen** | 32/48 | 45/48 | 42, 43, 40 (3 runs) | **44, 45, 43** (14b), **47** (8b) |
+| False fixes, across every run | 0 | 0 | 0 | 0 |
 
-Both models still miss dates that arrive as numbers (`type_change`, `two_changes`, `epoch_ms`); the rules fixer handles the first two. The traces show why: the agent found the right dates but as a timestamp *with* time zone, and didn't think of casting it. Sandbox failures now say so, and `query_sample` no longer trips on a trailing `;` (which cost `qwen3:8b` the `cents` scenario once). These two changes came after the run above, and the numbers don't include them yet. Raw results and traces are in [`eval/results/`](eval/results/).
+The generated scenarios apply 12 kinds of break to columns across 8 sources (`eval/generated.py`), evenly across kinds with a fixed seed; nothing was tuned on them. `qwen3:14b` ran 3 times with different seeds to show the spread; `qwen3:8b` ran once.
+
+| Kind of break (generated) | Rules | `qwen3:14b`, 3 runs |
+|---|---|---|
+| Amounts ×100 | 0/4 | 4, 4, 4 |
+| Category values in capitals | 0/3 | 3, 3, 3 |
+| Duplicate rows | 0/4 | 3, 4, 2 |
+| Renames (one only in letter case) | 4/5 | 5, 5, 5 |
+| Dates as epoch seconds | **4/4** | 2, 2, 1 |
+| Dates as epoch milliseconds | 0/4 | 1, 1, 1 |
+| Number as text, nested object, dropped column, nulls, empty feed, missing rows | all right | all right |
+
+The agent wins wherever judgment is needed (units, value formats, duplicates, odd renames); the rules win on the mechanical date conversion. So the worker now runs **the rules first and hands the agent whatever they can't fix** (`--fixer hybrid`, the default). The hybrid numbers above are worked out from the same runs, since the rules are deterministic.
+
+**What each part of the agent adds** (`qwen3:14b`, 48 generated scenarios):
+
+| | Correct |
+|---|---|
+| Full agent (3 runs) | 42, 43, 40 |
+| One sandbox run only, no learning from a failed test | 38 |
+| No data profiles, so no comparison with the last good data | 38 |
+
+Both ablations hit the hardest breaks: without retries or without profiles the date fixes drop to 0. Raw results and every agent trace are in [`eval/results/`](eval/results/).
 
 ```bash
 .venv/bin/python -m eval.run_eval --fixer rules
-.venv/bin/python -m eval.run_eval --fixer agent
-.venv/bin/python -m eval.run_eval --fixer agent --held-out   # 6 scenarios never used to tune the agent
+.venv/bin/python -m eval.run_eval --fixer hybrid --held-out            # 6 scenarios never used to tune the agent
+.venv/bin/python -m eval.run_eval --fixer agent --generated 48 --repeat 3
+.venv/bin/python -m eval.run_eval --fixer agent --generated 48 --ablate one-try
 ```
 
-[Run it on a free open model in Colab](https://colab.research.google.com/github/dprincepiriyan/DataSentinel/blob/main/eval/colab.ipynb) (pick a GPU runtime).
+The evaluation runs on Colab GPUs: [the notebook](https://colab.research.google.com/github/dprincepiriyan/DataSentinel/blob/main/eval/colab.ipynb), or `eval/colab_job.sh` with the [Colab CLI](https://github.com/googlecolab/google-colab-cli), which ran this whole table on three GPUs at once for about 32 compute units.
 
 ### Real data: 15 years of NYC taxi trips
 
