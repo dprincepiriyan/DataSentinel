@@ -2,9 +2,9 @@
 
 An autonomous data engineering platform. It watches data pipelines, detects schema and data quality problems, and uses an LLM agent to diagnose them, write fixes, test them on sample data and recover the failed workflows, with human approval where it's required.
 
-![A payments API renames a field: DataSentinel quarantines the output, pauses 2 downstream pipelines, proposes and tests a fix, and recovers everything once a human approves](docs/demo.gif)
+![Payment amounts suddenly arrive in cents: DataSentinel quarantines them and pauses 2 downstream pipelines, the agent works out the unit change, writes amount / 100, tests it on the whole chain, and everything recovers once a person approves](docs/demo.gif)
 
-*A source renames `amount` to `total_amount`. DataSentinel quarantines the bad output and pauses everything downstream. The rule-based fixer writes a fix here (the LLM agent goes through the same steps) and tests it on the whole chain, and once someone approves it, it deploys the fix and recovers all 50 pipelines (20 s, real app, not sped up).*
+*Payment amounts suddenly arrive 100× too large (cents instead of dollars). DataSentinel quarantines them and pauses everything downstream. The rules can't fix this, so the LLM agent (`qwen3:14b`) takes over: it works out the unit change, writes `amount / 100`, and tests it on all 3 affected pipelines. Once a person approves, it deploys and all 50 pipelines recover. The real app, recorded on a Colab GPU; the agent's 3 minutes of thinking are shown sped up, as labelled.*
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 
