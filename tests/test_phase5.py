@@ -200,3 +200,18 @@ def test_failed_attempt_shows_which_values_changed(env, monkeypatch):
     assert first["values_differ_from_last_good"] == {"method": {"last_good": ["bank_transfer", "card", "wallet"],
                                                                 "your_output": ["BANK_TRANSFER", "CARD", "WALLET"]}}
     assert second["passed"] is True
+
+
+@pytest.mark.parametrize("break_name, by", [("rename_field", "rules"), ("cents", "agent")])
+def test_rules_first_then_the_agent(env, break_name, by):
+    path, db, con = env
+    model = ScriptedModel({"tool_calls": [call("run_sandbox", transform="SELECT * REPLACE (amount / 100 AS amount) FROM source")]},
+                          {"tool_calls": [call("submit_fix", attempt=1, cause="bad_values", confidence=0.9, explanation="cents")]})
+    cycle(env)
+    mock_sources.broken.add(break_name)
+    cycle(env)
+    incidents.sync(db)
+    tools.remediate(db, con, registry.load(path / "pipelines"), lambda ctx: agent.fix_after_rules(ctx, chat=model), "rules")
+    fix = db.execute("SELECT * FROM fixes WHERE submitted").fetchone()
+    assert db.execute("SELECT state FROM incidents").fetchone()[0] == "TESTED" and fix["source"] == by
+    assert bool(model.seen) == (by == "agent")  # the model is only asked when the rules can't fix it

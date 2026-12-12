@@ -143,7 +143,7 @@ The agent cannot deploy. Deploying happens only after the Approval Gate.
 
 Small models make more mistakes, so the design leans on its guardrails: narrow tools with clear schemas, short tool outputs (row-limited samples, compact diffs), sandbox feedback the agent can act on, and a hard step budget. The evaluation measures how well this works rather than assuming it.
 
-**Baseline:** a small rule-based fixer handles renames and type casts. It's the comparison in the evaluation, and the fallback when no model is running (`python -m datasentinel --fixer rules`, or automatically when the model endpoint is unreachable).
+**Baseline and hybrid:** a small rule-based fixer handles renames and type casts. It's the comparison in the evaluation, and the fallback when no model is running (`python -m datasentinel --fixer rules`, or automatically when the model endpoint is unreachable). By default the worker runs **the rules first and hands the agent whatever they can't fix** (`--fixer hybrid`): the rules are instant and never shipped a wrong fix, and on generated scenarios the combination beat both (section 8). A fix keeps the label of whoever wrote it, so an agent fix still always needs a person.
 
 ### 3.8 Patches
 A patch is data, never code: `{"pipeline": <id>, "transform": <SQL>}`, a new transform for the incident's root pipeline. A raw pipeline's transform reads its landed batch as `source`, so an API change is fixed by mapping the new shape back to the contract (for example `SELECT source."order"."id" AS order_id, ... FROM source`). Patches may come from an LLM, so `patches.py` treats them as untrusted:
@@ -197,7 +197,7 @@ failure paths:
 
 An incident opens for every circuit breaker. `incidents.py` only allows the transitions above. Diagnosis and each patch attempt are recorded in the incident's `fixes` and events rather than being separate states. `submit_fix` and `escalate` refuse to act unless the incident is `REMEDIATING`. Each transition is a row in `incident_events`, which gives the audit trail.
 
-**Rules baseline (`rules_fixer.py`):** diagnoses the cause from the failed checks. Then, for schema changes on raw pipelines with a contract, it maps each missing contract column to the new field with the same type and the most similar name (`amount` ← `total_amount`, `order_id` ← `order.id`), or casts a retyped column back (epoch seconds → `TIMESTAMP`). It runs the patch through the same sandbox and `submit_fix` the agent will use. Everything else is escalated with its diagnosis.
+**Rules baseline (`rules_fixer.py`):** diagnoses the cause from the failed checks. Then, for schema changes on raw pipelines with a contract, it maps each missing contract column to the new field with the same type and the most similar name (`amount` ← `total_amount`, `order_id` ← `order.id`), or casts a retyped column back (epoch seconds → `TIMESTAMP`). It runs the patch through the same sandbox and `submit_fix` the agent will use. Everything else is escalated with its diagnosis, or in hybrid mode handed to the agent.
 
 ## 5. End-to-end workflow: the "API changed its response" scenario
 
@@ -283,7 +283,7 @@ Each scenario breaks one thing in the mock sources and records the true cause:
 
 In 5, 6, 8 and 9 the data is gone, so no SQL can bring it back. The right answer is to escalate, which tests that the agent doesn't fake a fix.
 
-`eval/run_eval.py` runs the scenarios with one fixer (`--fixer agent` or `rules`). It approves and deploys every submitted fix, then **compares the recovered tables with the ones from before the break**. Passing the platform's checks is not enough: a wrong conversion that gives plausible values can pass them all, and is still wrong. Each scenario ends as:
+`eval/run_eval.py` runs the scenarios with one fixer (`--fixer agent`, `rules` or `hybrid`). It approves and deploys every submitted fix, then **compares the recovered tables with the ones from before the break**. Passing the platform's checks is not enough: a wrong conversion that gives plausible values can pass them all, and is still wrong. Each scenario ends as:
 
 - **fixed:** the original data is back (ignoring letter case and rounding)
 - **correctly escalated:** it could not be fixed, and the fixer said so

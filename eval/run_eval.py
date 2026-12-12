@@ -141,6 +141,9 @@ def _agent(ctx):
     agent.fix(ctx, chat=_chat)
 
 
+FIXERS = {"agent": _agent, "rules": rules_fixer.fix, "hybrid": lambda ctx: agent.fix_after_rules(ctx, chat=_chat)}
+
+
 def summary(results: list[dict]) -> str:
     n, count = len(results), Counter(r["outcome"] for r in results)
     fixable = sum(r["fixable"] for r in results)
@@ -166,7 +169,7 @@ def spread(results: list[dict]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="run_eval")
-    parser.add_argument("--fixer", choices=["agent", "rules"], required=True)
+    parser.add_argument("--fixer", choices=["agent", "rules", "hybrid"], required=True)
     parser.add_argument("--only", nargs="+", choices=[*SCENARIOS, *HELD_OUT], metavar="SCENARIO")
     parser.add_argument("--held-out", action="store_true", help="run the held-out scenarios instead of the 12 development ones")
     parser.add_argument("--generated", type=int, metavar="N", help="run N generated scenarios instead (see eval/generated.py)")
@@ -181,10 +184,10 @@ def main() -> int:
         agent.MAX_SANDBOX_RUNS = 1
     elif args.ablate == "no-profiles":
         tools.get_profiles = lambda ctx: "not available in this run"
-    if args.fixer == "agent" and not llm.available():
+    if args.fixer != "rules" and not llm.available():
         print(f"model {llm.MODEL} is not available at {llm.BASE_URL}")
         return 1
-    name = llm.MODEL if args.fixer == "agent" else "rules"
+    name = {"agent": llm.MODEL, "rules": "rules", "hybrid": f"rules+{llm.MODEL}"}[args.fixer]
     suffix = f"-generated{args.generated}" if args.generated else "-held-out" if args.held_out else ""
     suffix += (f"-x{args.repeat}" if args.repeat > 1 else "") + (f"-run{args.first_run}" if args.first_run else "") + (f"-{args.ablate}" if args.ablate else "")
     specs = generated.scenarios(args.generated, args.seed) if args.generated else {}
@@ -194,7 +197,7 @@ def main() -> int:
     for run in range(args.first_run, args.first_run + args.repeat):
         llm.SAMPLING["seed"] = run  # the same seed would mostly repeat the same answers, hiding the real spread
         for scenario in args.only or specs or (HELD_OUT if args.held_out else SCENARIOS):
-            results.append({**run_scenario(scenario, _agent if args.fixer == "agent" else rules_fixer.fix, args.fixer, specs.get(scenario)), "run": run})
+            results.append({**run_scenario(scenario, FIXERS[args.fixer], "agent" if args.fixer == "agent" else "rules", specs.get(scenario)), "run": run})
             print(f"{scenario}: {results[-1]['outcome']} ({results[-1]['seconds']}s)", flush=True)
             out.write_text(json.dumps({"fixer": name, "results": results}, indent=1))  # after each one, so a lost session keeps its results
     print(f"\n## {name}{suffix}\n\n{summary([r for r in results if r['run'] == args.first_run])}\n{spread(results)}\n\nsaved to {out}")

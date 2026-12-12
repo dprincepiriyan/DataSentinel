@@ -1,4 +1,4 @@
-"""python -m datasentinel [--once] [--interval SECONDS] [--fixer agent|rules]"""
+"""python -m datasentinel [--once] [--interval SECONDS] [--fixer hybrid|agent|rules]"""
 import argparse
 import json
 import sys
@@ -28,12 +28,13 @@ def main() -> int:
     parser.add_argument("--data", default="data")
     parser.add_argument("--interval", type=int, default=60, help="seconds between cycles")
     parser.add_argument("--once", action="store_true", help="run one cycle and exit (non-zero if anything failed)")
-    parser.add_argument("--fixer", choices=["agent", "rules"], default="agent", help="who remediates incidents")
+    parser.add_argument("--fixer", choices=["hybrid", "agent", "rules"], default="hybrid",
+                        help="who remediates incidents; hybrid: the rules first, the agent for whatever they can't fix")
     args = parser.parse_args()
-    if args.fixer == "agent" and not llm.available():
+    if args.fixer != "rules" and not llm.available():
         print(f"model {llm.MODEL} is not available at {llm.BASE_URL}; using the rules fixer", flush=True)
         args.fixer = "rules"
-    fixer = agent.fix if args.fixer == "agent" else rules_fixer.fix
+    fixer = {"hybrid": agent.fix_after_rules, "agent": agent.fix, "rules": rules_fixer.fix}[args.fixer]
 
     data = Path(args.data)
     data.mkdir(exist_ok=True)
@@ -60,7 +61,7 @@ def main() -> int:
                   f" owners: {', '.join(report['owners'])}", flush=True)
         incidents.sync(db)
         # the agent can take minutes: one incident at a time, so healthy pipelines and approvals get their turn in between
-        handled = tools.remediate(db, con, pipelines, fixer, args.fixer, limit=-1 if args.once else 1)
+        handled = tools.remediate(db, con, pipelines, fixer, "agent" if args.fixer == "agent" else "rules", limit=-1 if args.once else 1)
         for incident_id in handled:
             inc = db.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
             for step in db.execute("SELECT * FROM agent_steps WHERE incident_id = ? ORDER BY rowid", (incident_id,)):

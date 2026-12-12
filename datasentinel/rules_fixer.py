@@ -56,26 +56,27 @@ def build_mapping(contract: dict, diff: dict, observed: dict, read_as: dict) -> 
     return {c: exprs[c] for c in contract if c in exprs}, [c for c in contract if c not in exprs], round(confidence, 2)
 
 
-def fix(ctx) -> None:
+def fix(ctx, then=None) -> None:
+    """then(ctx, reason, cause): called instead of escalating, to hand what the rules can't fix to another fixer."""
     incident = tools.get_incident(ctx)
     p = ctx.pipelines[ctx.root]
     is_raw = p["source"]["type"] != "warehouse"
     cause = diagnose(incident, is_raw)
     contract = p.get("contract", {}).get("columns")
     if cause != "schema_change" or not is_raw or not contract:
-        tools.escalate(ctx, f"rules can only fix schema changes on raw pipelines with a contract; diagnosed {cause}: {incident['error']}", cause)
+        (then or tools.escalate)(ctx, f"rules can only fix schema changes on raw pipelines with a contract; diagnosed {cause}: {incident['error']}", cause)
         return
     schema = tools.get_schema_diff(ctx, ctx.root)
     exprs, unmapped, confidence = build_mapping(contract, schema["diff"], schema["observed"], schema["read_as"])
     if unmapped:
-        tools.escalate(ctx, f"no replacement found for {', '.join(unmapped)}: {incident['error']}", cause)
+        (then or tools.escalate)(ctx, f"no replacement found for {', '.join(unmapped)}: {incident['error']}", cause)
         return
     sql = "SELECT " + ",\n       ".join(f"{e} AS {ident(c)}" for c, e in exprs.items()) + "\nFROM source"
     patch = {"pipeline": ctx.root, "transform": sql}
     report = tools.run_sandbox(ctx, patch)
     if not report["passed"]:
         first = next((e for e in report["pipelines"] if not e["passed"]), {"id": ctx.root, "failures": [report["error"]]})
-        tools.escalate(ctx, f"rules patch failed in the sandbox at {first['id']}: {'; '.join(first['failures'])}", cause)
+        (then or tools.escalate)(ctx, f"rules patch failed in the sandbox at {first['id']}: {'; '.join(first['failures'])}", cause)
         return
     changes = [f"{c} <- {e}" for c, e in exprs.items() if e != schema["read_as"].get(c)]
     tools.submit_fix(ctx, patch, cause, confidence, "Map the new source schema back to the contract: " + "; ".join(changes))

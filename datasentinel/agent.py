@@ -3,7 +3,7 @@ import ast
 import json
 import time
 
-from . import llm, store, tools
+from . import llm, rules_fixer, store, tools
 
 MAX_STEPS = 15          # model calls
 MAX_SANDBOX_RUNS = 6
@@ -201,3 +201,11 @@ def fix(ctx, chat=llm.chat) -> None:
     passed = [r[0] for r in ctx.db.execute("SELECT attempt FROM fixes WHERE incident_id = ? AND passed", (ctx.incident_id,))]
     outcome = f"attempt {passed[-1]} passed the sandbox but was never submitted" if passed else "no attempt passed the sandbox"
     tools.escalate(ctx, f"agent stopped after {step} steps and {used} tokens: {outcome}")
+
+
+def fix_after_rules(ctx, chat=llm.chat) -> None:
+    """The rules first, since they are instant and never shipped a wrong fix; the agent gets whatever they can't fix."""
+    def agent_takes_over(ctx, reason, cause):
+        ctx.source = "agent"  # its fixes always need a person to approve them
+        fix(ctx, chat)
+    rules_fixer.fix(ctx, then=agent_takes_over)

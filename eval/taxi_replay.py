@@ -22,7 +22,7 @@ import duckdb
 from datasentinel import deploy, detector, incidents, lineage, llm, registry, rules_fixer, runner, store, tools
 from demo import nyc_taxi
 from eval import taxi_labels
-from eval.run_eval import _agent, _same, _tables
+from eval.run_eval import FIXERS, _same, _tables
 
 SAMPLES = Path("data/nyc_taxi/samples")
 
@@ -139,19 +139,19 @@ def summary(name: str, results: list[dict]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="taxi_replay")
-    parser.add_argument("--fixer", choices=["agent", "rules"], required=True)
+    parser.add_argument("--fixer", choices=["agent", "rules", "hybrid"], required=True)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     months = [m for m in nyc_taxi.MONTHS if (SAMPLES / f"yellow_{m}.parquet").exists()]
     if len(months) < len(nyc_taxi.MONTHS):
         print(f"only {len(months)} of {len(nyc_taxi.MONTHS)} months are downloaded: run python -m demo.nyc_taxi prepare")
         return 1
-    if args.fixer == "agent" and not llm.available():
+    if args.fixer != "rules" and not llm.available():
         print(f"model {llm.MODEL} is not available at {llm.BASE_URL}")
         return 1
-    name = llm.MODEL if args.fixer == "agent" else "rules"
+    name = {"agent": llm.MODEL, "rules": "rules", "hybrid": f"rules+{llm.MODEL}"}[args.fixer]
     out = args.out or Path("eval/results") / f"taxi-{name.replace(':', '-').replace('/', '-')}.json"
-    results = run(_agent if args.fixer == "agent" else rules_fixer.fix, args.fixer, months)
+    results = run(FIXERS[args.fixer], "agent" if args.fixer == "agent" else "rules", months)
     out.write_text(json.dumps({"fixer": name, "results": results}, indent=1, default=str))
     print(f"\n{summary(name, results)}\n\nsaved to {out}")
     return 0
