@@ -117,8 +117,8 @@ def accept(incident_id: int, body: Acceptance, request: Request) -> dict:
         failed = found and [r[0] for r in db.execute("SELECT check_name FROM check_results WHERE run_id = ? AND NOT passed", (found["run_id"],))]
         if not found or found["state"] != "ESCALATED" or not detector.only_drift(failed):
             raise HTTPException(409, "only an escalated incident where nothing but drift checks failed can be accepted")
-        if db.execute("SELECT 1 FROM acceptances WHERE incident_id = ?", (incident_id,)).fetchone():
+        # one statement, so two clicks at once can't both pass a check and then collide on the key
+        if not db.execute("INSERT OR IGNORE INTO acceptances (incident_id, pipeline, run_id, decided_by, requested_at) VALUES (?, ?, ?, ?, ?)",
+                          (incident_id, found["root_pipeline"], found["run_id"], body.by, store.now())).rowcount:
             raise HTTPException(409, "already accepted")
-        db.execute("INSERT INTO acceptances (incident_id, pipeline, run_id, decided_by, requested_at) VALUES (?, ?, ?, ?, ?)",
-                   (incident_id, found["root_pipeline"], found["run_id"], body.by, store.now()))
     return {"recorded": "accepted"}
