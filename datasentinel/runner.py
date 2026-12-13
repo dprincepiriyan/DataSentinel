@@ -24,17 +24,13 @@ def run_pipeline(p: dict, con, db, landing_dir: Path, replay: str | None = None)
             con.execute(f"CREATE TEMP VIEW source AS SELECT * FROM {connectors.sql_str(batch)}")
         con.execute(f"CREATE OR REPLACE TEMP TABLE _output AS {p['transform']}")
         observed, results = detector.check(con, db, p, "_output")
-        db.execute("INSERT INTO schema_snapshots (run_id, pipeline, schema_json) VALUES (?, ?, ?)",
-                   (run_id, p["id"], json.dumps(observed)))
-        db.executemany("INSERT INTO check_results (run_id, check_name, passed, observed, expected) VALUES (?, ?, ?, ?, ?)",
-                       [(run_id, r["check"], r["passed"], r["observed"], r["expected"]) for r in results])
+        failed, affected = record_checks(db, run_id, p["id"], observed, results)
         rows = con.execute("SELECT count(*) FROM _output").fetchone()[0]
-        if failed := [r for r in results if not r["passed"]]:
+        if failed:
             # bad output never reaches the target; keep it where people (and later the agent) can inspect it
             con.execute("CREATE SCHEMA IF NOT EXISTS quarantine")
             con.execute(f"CREATE OR REPLACE TABLE quarantine.{p['id']} AS SELECT * FROM _output")
-            status, error = "failed", "quarantined: " + " | ".join(map(detector.describe, failed))
-            affected = detector.affected_columns(failed)
+            status, error = "failed", "quarantined: " + failed
         else:
             con.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
             # shortcut: full refresh of the target every run, switch to incremental merges if batches get large
@@ -50,17 +46,28 @@ def run_pipeline(p: dict, con, db, landing_dir: Path, replay: str | None = None)
     return run_id, status, error, affected
 
 
+def record_checks(db, run_id: int, pid: str, observed: dict, results: list[dict]) -> tuple[str | None, list[str] | None]:
+    """Store a run's schema and check results. Returns (what failed, as one line, or None; affected columns or None)."""
+    db.execute("INSERT INTO schema_snapshots (run_id, pipeline, schema_json) VALUES (?, ?, ?)", (run_id, pid, json.dumps(observed)))
+    db.executemany("INSERT INTO check_results (run_id, check_name, passed, observed, expected) VALUES (?, ?, ?, ?, ?)",
+                   [(run_id, r["check"], r["passed"], r["observed"], r["expected"]) for r in results])
+    failed = [r for r in results if not r["passed"]]
+    return (" | ".join(map(detector.describe, failed)), detector.affected_columns(failed)) if failed else (None, None)
+
+
 def open_breakers(db) -> dict[str, int]:
     """{root pipeline: breaker id} for every open circuit breaker."""
     return {r["root_pipeline"]: r["id"] for r in db.execute("SELECT id, root_pipeline FROM breakers WHERE closed_at IS NULL")}
 
 
-def run_cycle(pipelines: dict, con, db, landing_dir: Path) -> dict[str, str]:
+def run_cycle(pipelines: dict, con, db, landing_dir: Path | None, run=None) -> dict[str, str]:
     """Run every pipeline once.
 
     When a pipeline fails it opens a circuit breaker: an impact report is saved and everything downstream is
     paused (not run, so bad or stale data can't spread) until the root pipeline succeeds again.
+    run(p) -> (run_id, status, error, affected columns) runs one pipeline; the default is run_pipeline (dbt.py has another).
     """
+    run = run or (lambda p: run_pipeline(p, con, db, landing_dir))
     breakers = {root: bid for root, bid in open_breakers(db).items() if root in pipelines}
     paused_by = _paused(pipelines, breakers)
     results = {}
@@ -74,8 +81,9 @@ def run_cycle(pipelines: dict, con, db, landing_dir: Path) -> dict[str, str]:
             db.commit()
             results[pid] = "paused"
             continue
-        run_id, results[pid], error, affected = run_pipeline(p, con, db, landing_dir)
-        _delete_old_batches(db, pid, landing_dir)
+        run_id, results[pid], error, affected = run(p)
+        if landing_dir:
+            _delete_old_batches(db, pid, landing_dir)
         if results[pid] == "failed" and pid not in breakers:
             report = lineage.impact(pipelines, con, pid, affected)
             with db:
