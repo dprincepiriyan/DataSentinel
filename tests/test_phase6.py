@@ -328,3 +328,15 @@ def test_the_accepted_batch_is_loaded_not_a_newer_one(env, ui):
     step(env)
     assert ui.get("/api/incidents/1").json()["acceptance"]["result"] == "loaded"
     assert con.execute("SELECT count(*) FROM raw.orders").fetchone()[0] == len(mock_sources.dataset()["orders"]) // 5
+
+
+def test_a_failed_acceptance_brings_the_drift_checks_back(env, ui):
+    path, db, con = env
+    broken(env, "volume_drop")
+    assert ui.post("/api/incidents/1/accept", json={"by": "Asha"}).status_code == 200
+    file = next((path / "landing" / "raw_orders").glob("*"))  # the accepted batch turns out to hold nulls too
+    con.execute(f"COPY (SELECT * REPLACE (NULL AS customer_id) FROM '{file}') TO '{file}' (FORMAT json, ARRAY true)")
+    step(env)
+    assert ui.get("/api/incidents/1").json()["acceptance"]["result"].startswith("still failing")
+    assert db.execute("SELECT count(*) FROM drift_resets").fetchone()[0] == 0  # drift checks stay on for the whole chain
+    assert db.execute("SELECT state FROM incidents WHERE id = 1").fetchone()[0] == "ESCALATED"
