@@ -92,7 +92,7 @@ Versions are stored in SQLite (`pipeline_versions`) when they change, so every d
 
 ### 3.2 Connectors
 Each extract lands one batch as a file under `data/landing/<pipeline>/<run_id>` (JSON for APIs, Parquet for databases). Each pipeline's newest good and newest failed batch are kept for the fixers, the sandbox and replays; older ones are deleted.
-`rest_api` covers the e-commerce, payments, external and WMS APIs. `duckdb` stands in for the customer database; Postgres would attach the same way. `file` reads a Parquet, CSV or JSON file that a partner drops at a local path or a URL; the NYC taxi replay uses it.
+`rest_api` covers the e-commerce, payments, external and WMS APIs. `duckdb` stands in for the customer database; Postgres would attach the same way. `file` reads a Parquet, CSV or JSON file that a partner drops at a local path or a URL; the NYC taxi replay uses it. A **dbt project** (`dbt.py`) is handled differently: dbt keeps building the tables, and DataSentinel reads dbt's manifest (models, seeds, dependencies, dbt tests as contract rules), builds one model at a time through dbt in dependency order, and runs its checks on each table through DuckDB with the customer's Postgres attached read-only, before anything downstream is built. Paused models are not built. Column types come from `datasentinel.yml` in the dbt project, written once while it is healthy. Postgres ends any transaction DuckDB leaves idle after a second, so DataSentinel can never hold a lock dbt waits on.
 
 ### 3.3 Runner
 For each pipeline: **extract → transform into a temp table → snapshot schema + run checks → load**.
@@ -234,6 +234,7 @@ An incident opens for every circuit breaker. `incidents.py` only allows the tran
 datasentinel/
   registry.py      # load + version pipeline YAML
   connectors.py    # rest_api, file, duckdb (database); lands batches as files
+  dbt.py           # a dbt project as pipelines: manifest, contracts, one model at a time through dbt
   runner.py        # extract → check → transform → load, quarantine
   detector.py      # schema drift + quality checks
   lineage.py       # pipeline + column lineage (sqlglot), impact report
@@ -253,6 +254,7 @@ demo/
   mock_sources.py  # fake orders/payments/customers/WMS APIs with "break" switches
   generate.py      # generates ~50 pipelines across 5 source systems
   nyc_taxi.py      # customer A: samples real NYC taxi months, writes its January 2009 pipelines
+  jaffle_shop/     # customer B: dbt Labs' example dbt project on Postgres, with its datasentinel.yml contracts
 eval/
   run_eval.py      # 12 + 6 held-out (or N generated) scenarios, scored against the original data; repeats, ablations
   generated.py     # 12 kinds of break applied to every API column they suit

@@ -18,6 +18,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 6 (done):** approval policy, incident UI, versioned deploys, recovery in one transaction, validation, and automatic rollback.
 - **Phase 7 (done):** 12 development and 6 held-out scenarios, 48 generated ones never seen by the agent, repeated runs and ablations, each scored by comparing the recovered tables with the original data. Results are below.
 - **Real data (done for review):** 15 years of NYC taxi files replayed month by month, with expected outcomes written before the run. Results below.
+- **dbt on Postgres (in progress):** DataSentinel plugs into a real dbt project ([customer B](demo/jaffle_shop/README.md)): dbt's own tests pass amounts 100 times too large, DataSentinel stops them before the reports.
 
 
 ## Quickstart

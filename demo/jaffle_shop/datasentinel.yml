@@ -1,0 +1,71 @@
+contracts:
+  customers:
+    owner: analytics
+    criticality: high
+    columns:
+      customer_id: INTEGER
+      first_name: VARCHAR
+      last_name: VARCHAR
+      first_order: DATE
+      most_recent_order: DATE
+      number_of_orders: BIGINT
+      customer_lifetime_value: BIGINT
+  orders:
+    owner: analytics
+    criticality: high
+    columns:
+      order_id: INTEGER
+      customer_id: INTEGER
+      order_date: DATE
+      status: VARCHAR
+      credit_card_amount: BIGINT
+      coupon_amount: BIGINT
+      bank_transfer_amount: BIGINT
+      gift_card_amount: BIGINT
+      amount: BIGINT
+  stg_customers:
+    owner: analytics
+    criticality: high
+    columns:
+      customer_id: INTEGER
+      first_name: VARCHAR
+      last_name: VARCHAR
+  stg_orders:
+    owner: analytics
+    criticality: high
+    columns:
+      order_id: INTEGER
+      customer_id: INTEGER
+      order_date: DATE
+      status: VARCHAR
+  stg_payments:
+    owner: analytics
+    criticality: high
+    columns:
+      payment_id: INTEGER
+      order_id: INTEGER
+      payment_method: VARCHAR
+      amount: INTEGER
+  raw_orders:
+    owner: analytics
+    criticality: high
+    columns:
+      id: INTEGER
+      user_id: INTEGER
+      order_date: DATE
+      status: VARCHAR
+  raw_payments:
+    owner: analytics
+    criticality: high
+    columns:
+      id: INTEGER
+      order_id: INTEGER
+      payment_method: VARCHAR
+      amount: INTEGER
+  raw_customers:
+    owner: analytics
+    criticality: high
+    columns:
+      id: INTEGER
+      first_name: VARCHAR
+      last_name: VARCHAR

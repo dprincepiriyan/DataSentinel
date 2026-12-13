@@ -1,0 +1,123 @@
+"""A customer's dbt project as DataSentinel pipelines: dbt builds the tables, DataSentinel checks each one.
+
+dbt models and seeds become pipelines, with dependencies from dbt's manifest and dbt's tests (not_null, unique,
+accepted_values) as contract rules. Column types come from datasentinel.yml in the dbt project, which onboard() writes
+once while everything is healthy. Each cycle builds one model at a time through dbt, in dependency order, and checks
+its table before anything downstream is built from it; paused models are not built at all. Seeds stand in for raw
+tables loaded by another tool, so they are only checked, never reloaded.
+"""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import duckdb
+import yaml
+
+from . import detector, runner, store
+from .connectors import sql_str
+
+DBT = os.environ.get("DATASENTINEL_DBT", "dbt")
+CONTRACTS = "datasentinel.yml"
+
+
+def connect(dsn: str, catalog: str) -> duckdb.DuckDBPyConnection:
+    """DuckDB with the customer's Postgres attached read-only as the default database, so tables read as schema.table."""
+    con = duckdb.connect()
+    con.execute("INSTALL postgres; LOAD postgres")
+    # DuckDB leaves its Postgres transaction open after a read, holding a lock that dbt then waits on forever to
+    # rebuild that table. Postgres ends any such idle session after a second (set per connection string, so it covers
+    # every session DuckDB opens): a monitor must never block its customer.
+    dsn += " options='-c idle_in_transaction_session_timeout=1000'"
+    con.execute(f"ATTACH {sql_str(dsn)} AS {catalog} (TYPE postgres, READ_ONLY)")
+    con.execute(f"USE {catalog}")
+    return con
+
+
+def dbt(project: Path, *args: str) -> dict:
+    """Run a dbt command on the project; returns its run results ({} for commands that write none)."""
+    results = project / "target" / "run_results.json"
+    results.unlink(missing_ok=True)
+    done = subprocess.run([DBT, *args, "--project-dir", str(project), "--profiles-dir", str(project)], capture_output=True, text=True)
+    if not results.exists():
+        if done.returncode:
+            raise RuntimeError(f"dbt {' '.join(args)} failed: {(done.stdout + done.stderr)[-500:]}")
+        return {}
+    return json.loads(results.read_text())
+
+
+def _nodes(project: Path) -> dict:
+    dbt(project, "compile")  # parse alone leaves models as templates; lineage needs the SQL they compile to
+    return json.loads((project / "target" / "manifest.json").read_text())["nodes"]
+
+
+def onboard(project: Path, con) -> None:
+    """Write datasentinel.yml: today's column types of every model and seed, as their contract. Run while healthy."""
+    contracts = {}
+    for n in _nodes(project).values():
+        if n["resource_type"] in ("model", "seed"):
+            contracts[n["name"]] = {"owner": n["config"].get("meta", {}).get("owner", "analytics"),
+                                    "criticality": n["config"].get("meta", {}).get("criticality", "high"),
+                                    "columns": detector.schema(con, f"{n['schema']}.{n['alias']}")}
+    (project / CONTRACTS).write_text(yaml.safe_dump({"contracts": contracts}, sort_keys=False))
+
+
+def load(project: Path) -> dict[str, dict]:
+    """{pipeline id: definition} for every dbt model and seed, in the shape the rest of DataSentinel uses."""
+    nodes = _nodes(project)
+    contracts = yaml.safe_load((project / CONTRACTS).read_text())["contracts"]
+    names = {uid: n["name"] for uid, n in nodes.items() if n["resource_type"] in ("model", "seed")}
+    rules = {}
+    for n in nodes.values():
+        if n["resource_type"] == "test" and n.get("test_metadata") and (on := names.get(n.get("attached_node"))):
+            test, kwargs = n["test_metadata"]["name"], n["test_metadata"]["kwargs"]
+            rule = {"not_null": {"not_null": True}, "unique": {"unique": True}}.get(test) or (
+                {"accepted": kwargs["values"]} if test == "accepted_values" else {})
+            rules.setdefault(on, {}).setdefault(kwargs.get("column_name"), {}).update(rule)
+    pipelines = {}
+    for uid, name in names.items():
+        n, c = nodes[uid], contracts[name]
+        model = n["resource_type"] == "model"
+        columns = {col: {"type": typ, **rules.get(name, {}).get(col, {})} for col, typ in c["columns"].items()}
+        pipelines[name] = {
+            "id": name, "target": f"{n['schema']}.{n['alias']}", "owner": c["owner"], "criticality": c["criticality"],
+            "source": {"type": "warehouse" if model else "dbt_seed"},  # seeds are lineage roots, like raw tables
+            "depends_on": [names[d] for d in n.get("depends_on", {}).get("nodes", []) if d in names],
+            # compiled SQL without the database name, so lineage reads schema.table like everywhere else
+            "transform": (n.get("compiled_code") or n["raw_code"]).replace(f'"{n["database"]}".', "") if model else "SELECT * FROM source",
+            "contract": {"columns": columns},
+            "_yaml": n["raw_code"] if model else n["checksum"]["checksum"], "_path": project / n["original_file_path"], "_dbt": n["resource_type"],
+        }
+    return pipelines
+
+
+def run_one(project: Path, con, db):
+    """run(p) for runner.run_cycle: build one model through dbt (with its tests), then check its table."""
+    # shortcut: one dbt call per model (a few seconds each); for projects with hundreds of models, build a DAG level per call
+    def run(p: dict):
+        run_id = db.execute("INSERT INTO runs (pipeline, version, status, started_at) VALUES (?, ?, 'running', ?)",
+                            (p["id"], p["_version"], store.now())).lastrowid
+        db.commit()
+        error = affected = rows = None
+        dbt_failures = []
+        if p["_dbt"] == "model":
+            for r in dbt(project, "build", "--select", p["id"]).get("results", []):
+                if r["status"] in ("error", "fail") and r["unique_id"].startswith("model."):
+                    error = f"dbt: {r['message']}"
+                elif r["status"] in ("error", "fail"):
+                    dbt_failures.append({"check": f"dbt:{r['unique_id'].split('.')[2]}", "passed": False,
+                                         "observed": r.get("message") or r["status"], "expected": "dbt test passes"})
+        if error is None:
+            try:
+                con.execute("CALL postgres_clear_cache()")  # dbt may have rebuilt the table with other columns
+                observed, results = detector.check(con, db, p, p["target"])
+                failed, affected = runner.record_checks(db, run_id, p["id"], observed, results + dbt_failures)
+                rows = con.execute(f"SELECT count(*) FROM {p['target']}").fetchone()[0]
+                error = failed and f"failed checks: {failed}"
+            except duckdb.Error as e:  # the table is gone or unreadable
+                error = f"{type(e).__name__}: {e}"
+        status = "failed" if error else "success"
+        db.execute("UPDATE runs SET status = ?, rows = ?, ended_at = ?, error = ? WHERE id = ?", (status, rows, store.now(), error, run_id))
+        db.commit()
+        return run_id, status, error, affected
+    return run

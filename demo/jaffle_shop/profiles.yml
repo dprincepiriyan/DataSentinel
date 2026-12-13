@@ -9,5 +9,5 @@ jaffle_shop:
       user: postgres
       password: "{{ env_var('PGPASSWORD', 'datasentinel') }}"
       dbname: shop
-      schema: analytics
+      schema: "{{ env_var('DBT_SCHEMA', 'analytics') }}"
       threads: 4
