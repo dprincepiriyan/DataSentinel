@@ -316,3 +316,15 @@ def test_a_schema_break_cannot_be_accepted(env, ui):
     detail = ui.get("/api/incidents/1").json()
     assert detail["state"] == "ESCALATED" and not detail["acceptable"]
     assert ui.post("/api/incidents/1/accept", json={"by": "Asha"}).status_code == 409
+
+
+def test_the_accepted_batch_is_loaded_not_a_newer_one(env, ui):
+    path, db, con = env
+    broken(env, "volume_drop")  # 80% of orders missing: the person checks it and accepts it
+    assert ui.post("/api/incidents/1/accept", json={"by": "Asha"}).status_code == 200
+    mock_sources.broken.clear()
+    mock_sources.broken.add("duplicates")
+    cycle(env)  # a cycle lands before the worker acts: a newer orders batch, with duplicates, that nobody looked at
+    step(env)
+    assert ui.get("/api/incidents/1").json()["acceptance"]["result"] == "loaded"
+    assert con.execute("SELECT count(*) FROM raw.orders").fetchone()[0] == len(mock_sources.dataset()["orders"]) // 5

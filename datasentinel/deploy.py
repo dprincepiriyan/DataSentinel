@@ -62,9 +62,8 @@ def _accept(pipelines_dir, con, db, landing_dir: Path) -> list[int]:
         if a["pipeline"] not in pipelines:
             result = f"pipeline {a['pipeline']} no longer exists"
         else:
-            # the newest failed batch, as deploys use: older ones are cleaned up while the incident waits
-            failed = db.execute("SELECT batch_path FROM runs WHERE pipeline = ? AND status = 'failed' ORDER BY id DESC LIMIT 1", (a["pipeline"],)).fetchone()
-            batch = failed and failed["batch_path"]
+            # the batch the person accepted, not a newer one they never saw (runner keeps it until this is done)
+            batch = db.execute("SELECT batch_path FROM runs WHERE id = ?", (a["run_id"],)).fetchone()["batch_path"]
             # the change flows downstream too, so their drift checks restart with it rather than each raising its own incident
             after = db.execute("SELECT max(id) FROM runs").fetchone()[0]
             db.executemany("INSERT INTO drift_resets (pipeline, after_run, incident_id) VALUES (?, ?, ?)",

@@ -92,12 +92,15 @@ def run_cycle(pipelines: dict, con, db, landing_dir: Path) -> dict[str, str]:
 
 
 def _delete_old_batches(db, pid: str, landing_dir: Path) -> None:
-    """Keep the newest good and newest failed batch: all that fixers, the sandbox and a replay ever read.
+    """Keep the newest good and newest failed batch, and any accepted batch not loaded yet: all that is ever read again.
 
     Not called during a deploy: if that rolls back, the previous good batch is still needed.
     """
     keep = {Path(row[0]).name for status in ("success", "failed") for row in db.execute(
         "SELECT batch_path FROM runs WHERE pipeline = ? AND status = ? AND batch_path IS NOT NULL ORDER BY id DESC LIMIT 1", (pid, status))}
+    keep |= {Path(row[0]).name for row in db.execute(  # data a person accepted, until the worker has loaded it
+        """SELECT r.batch_path FROM acceptances a JOIN runs r ON r.id = a.run_id
+           WHERE a.pipeline = ? AND a.done_at IS NULL AND r.batch_path IS NOT NULL""", (pid,))}
     for file in (landing_dir / pid).glob("*"):
         if file.name not in keep:
             file.unlink(missing_ok=True)
