@@ -184,6 +184,7 @@ def main() -> int:
         agent.MAX_SANDBOX_RUNS = 1
     elif args.ablate == "no-profiles":
         tools.get_profiles = lambda ctx: "not available in this run"
+        agent._values_changed = lambda ctx, output: {}  # built from profiles too
     if args.fixer != "rules" and not llm.available():
         print(f"model {llm.MODEL} is not available at {llm.BASE_URL}")
         return 1

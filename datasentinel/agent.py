@@ -3,7 +3,7 @@ import ast
 import json
 import time
 
-from . import llm, rules_fixer, store, tools
+from . import detector, llm, rules_fixer, sandbox, store, tools
 
 MAX_STEPS = 15          # model calls
 MAX_SANDBOX_RUNS = 6
@@ -113,9 +113,10 @@ def _run_sandbox(ctx, transform):
 
 
 def _values_changed(ctx, output: dict) -> dict:
-    """Columns with few distinct values whose values differ from the last good data: {column: {last_good, your_output}}."""
-    profiles = tools.get_profiles(ctx)
-    good = profiles.get("last_good", {}) if isinstance(profiles, dict) else {}  # not a dict when profiles are switched off
+    """Columns with few distinct values whose values differ from the last good output: {column: {last_good, your_output}}."""
+    # the target table, not the last good input file: a transform may change values on purpose (lower case, say)
+    target = ctx.pipelines[ctx.root]["target"]
+    good = detector.profile(ctx.con, target) if target in sandbox.existing_tables(ctx.con) else {}
     return {c: {"last_good": g["values"], "your_output": output[c]["values"]} for c, g in good.items()
             if "values" in g and "values" in output.get(c, {}) and set(g["values"]) != set(output[c]["values"])}
 

@@ -215,3 +215,17 @@ def test_rules_first_then_the_agent(env, break_name, by):
     fix = db.execute("SELECT * FROM fixes WHERE submitted").fetchone()
     assert db.execute("SELECT state FROM incidents").fetchone()[0] == "TESTED" and fix["source"] == by
     assert bool(model.seen) == (by == "agent")  # the model is only asked when the rules can't fix it
+
+
+def test_values_are_compared_with_the_last_good_output_not_the_input(env, monkeypatch):
+    path, db, con = env
+    monkeypatch.setitem(mock_sources.BREAKS, "method_upper", ("payments", lambda rs: [{**r, "method": r["method"].upper()} for r in rs]))
+    mock_sources.broken.add("method_upper")  # the source has always sent capitals; the pipeline lowers them on purpose
+    file = path / "pipelines" / "raw_payments.yaml"
+    p = {k: v for k, v in registry.load(path / "pipelines")["raw_payments"].items() if not k.startswith("_")}
+    lowered = "SELECT * REPLACE (lower(method) AS method) FROM source"
+    file.write_text(registry.dump({**p, "transform": lowered}))
+    model = ScriptedModel({"tool_calls": [call("run_sandbox", transform=lowered)]})  # still misses the renamed amount
+    _, steps = run_agent(env, "rename_field", model)
+    result = json.loads(steps[0]["output_json"])
+    assert result["passed"] is False and "method" not in result.get("values_differ_from_last_good", {})
