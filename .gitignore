@@ -3,3 +3,6 @@ data/
 __pycache__/
 .pytest_cache/
 *.zip
+demo/jaffle_shop/target/
+demo/jaffle_shop/logs/
+demo/jaffle_shop/dbt_packages/

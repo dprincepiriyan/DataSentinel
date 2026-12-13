@@ -1,0 +1,4 @@
+# dbt for customer B (kept out of the main requirements: only needed for the dbt integration)
+# dbt-core 1.13 is the first release that installs on Python 3.14
+dbt-core==1.13.0b1
+dbt-postgres==1.11.0

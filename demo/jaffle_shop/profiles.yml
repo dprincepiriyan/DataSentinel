@@ -1,0 +1,13 @@
+# Customer B's warehouse: the local Postgres container (see demo/jaffle_shop/README.md)
+jaffle_shop:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('PGHOST', 'localhost') }}"
+      port: 5432
+      user: postgres
+      password: "{{ env_var('PGPASSWORD', 'datasentinel') }}"
+      dbname: shop
+      schema: analytics
+      threads: 4
