@@ -33,7 +33,7 @@ def shop(tmp_path, monkeypatch):
     con = dbt.connect(DSN, "shop")
     yield project, con, store.connect(tmp_path / "state.db")
     con.close()
-    psql("DROP SCHEMA IF EXISTS ds_test CASCADE")
+    psql("DROP SCHEMA IF EXISTS ds_test CASCADE; DROP SCHEMA IF EXISTS ds_test_ds_sandbox CASCADE")
 
 
 def test_dbt_misses_amounts_x100_and_datasentinel_holds_the_reports_back(shop):
@@ -54,3 +54,12 @@ def test_dbt_misses_amounts_x100_and_datasentinel_holds_the_reports_back(shop):
     assert con.execute("SELECT sum(amount) FROM ds_test.orders").fetchone()[0] == revenue  # the reports keep their good data
     impact = lineage.impact(pipelines, con, "raw_payments", ["amount"])
     assert "ds_test.orders.amount" in impact["columns_at_risk"] and not impact["lineage_unknown"]
+
+    # the fix belongs in the staging model; the sandbox builds it and everything below, reading the rest from production
+    sql = (project / "models/staging/stg_payments.sql").read_text()
+    as_is = dbt.sandbox_run(project, pipelines, con, db, "stg_payments", sql)
+    assert not as_is["passed"] and "mean:amount" in as_is["pipelines"][0]["failures"][0]
+    fixed = dbt.sandbox_run(project, pipelines, con, db, "stg_payments", sql.replace("amount / 100 as amount", "amount / 10000 as amount"))
+    assert fixed["passed"] and {e["id"] for e in fixed["pipelines"]} == {"stg_payments", "customers", "orders"}
+    assert "amount" in fixed["pipelines"][0]["profile"]
+    assert con.execute("SELECT sum(amount) FROM ds_test.orders").fetchone()[0] == revenue  # production untouched

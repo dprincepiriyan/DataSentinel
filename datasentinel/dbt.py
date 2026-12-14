@@ -8,13 +8,15 @@ tables loaded by another tool, so they are only checked, never reloaded.
 """
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import duckdb
 import yaml
 
-from . import detector, runner, store
+from . import detector, lineage, runner, store
 from .connectors import sql_str
 
 DBT = os.environ.get("DATASENTINEL_DBT", "dbt")
@@ -67,8 +69,10 @@ def load(project: Path) -> dict[str, dict]:
     nodes = _nodes(project)
     contracts = yaml.safe_load((project / CONTRACTS).read_text())["contracts"]
     names = {uid: n["name"] for uid, n in nodes.items() if n["resource_type"] in ("model", "seed")}
-    rules = {}
-    for n in nodes.values():
+    rules, tests = {}, {}
+    for uid, n in nodes.items():
+        if n["resource_type"] == "test" and (on := names.get(n.get("attached_node"))):
+            tests.setdefault(on, set()).add(uid)
         if n["resource_type"] == "test" and n.get("test_metadata") and (on := names.get(n.get("attached_node"))):
             test, kwargs = n["test_metadata"]["name"], n["test_metadata"]["kwargs"]
             rule = {"not_null": {"not_null": True}, "unique": {"unique": True}}.get(test) or (
@@ -87,6 +91,7 @@ def load(project: Path) -> dict[str, dict]:
             "transform": (n.get("compiled_code") or n["raw_code"]).replace(f'"{n["database"]}".', "") if model else "SELECT * FROM source",
             "contract": {"columns": columns},
             "_yaml": n["raw_code"] if model else n["checksum"]["checksum"], "_path": project / n["original_file_path"], "_dbt": n["resource_type"],
+            "_tests": tests.get(name, set()),
         }
     return pipelines
 
@@ -121,3 +126,45 @@ def run_one(project: Path, con, db):
         db.commit()
         return run_id, status, error, affected
     return run
+
+
+def sandbox_run(project: Path, pipelines: dict, con, db, model: str, sql: str) -> dict:
+    """Test new SQL for one dbt model, in the shape sandbox.run reports.
+
+    dbt builds the model and everything downstream into the profile's sandbox target, reading everything else from
+    production (--defer); then DataSentinel checks each sandbox table against that pipeline's production history.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        copy, state = Path(tmp) / "project", Path(tmp) / "state"
+        shutil.copytree(project, copy, ignore=shutil.ignore_patterns("target", "logs"))
+        state.mkdir()
+        shutil.copy(project / "target" / "manifest.json", state)  # production, as load() last compiled it
+        (copy / pipelines[model]["_path"].relative_to(project)).write_text(sql)
+        try:
+            results = dbt(copy, "build", "--select", f"{model}+", "--exclude", "resource_type:seed", "--target", "sandbox",
+                          "--defer", "--state", str(state))
+        except RuntimeError as e:  # the SQL doesn't even compile
+            return {"passed": False, "error": str(e), "pipelines": []}
+    con.execute("CALL postgres_clear_cache()")  # the sandbox tables were just created
+    report = {"passed": True, "error": None, "pipelines": []}
+    for pid in [model, *lineage.downstream(pipelines, model)]:
+        p = pipelines[pid]
+        node = next((r for r in results["results"] if r["unique_id"].split(".")[-1] == pid and r["unique_id"].startswith("model.")), None)
+        entry = {"id": pid, "passed": False, "rows": None, "failures": []}
+        report["pipelines"].append(entry)
+        if node is None or node["status"] != "success":
+            entry["failures"].append(f"dbt: {node['message'] if node else 'not built'}")
+        else:
+            target = node["relation_name"].split(".", 1)[1].replace('"', "")  # "shop"."schema"."table" -> schema.table
+            _, checks = detector.check(con, db, p, target)
+            entry["rows"] = con.execute(f"SELECT count(*) FROM {target}").fetchone()[0]
+            entry["failures"] = [detector.describe(r) for r in checks if not r["passed"]] + [
+                f"dbt test {r['unique_id'].split('.')[2]}: {r['message']}" for r in results["results"]
+                if r["unique_id"] in p["_tests"] and r["status"] in ("fail", "error")]
+            if pid == model:
+                entry["profile"] = detector.profile(con, target)
+        entry["passed"] = not entry["failures"]
+        if not entry["passed"]:
+            report["passed"] = False
+            break  # one clear reason is the most useful feedback
+    return report

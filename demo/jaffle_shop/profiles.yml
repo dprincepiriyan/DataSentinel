@@ -11,3 +11,12 @@ jaffle_shop:
       dbname: shop
       schema: "{{ env_var('DBT_SCHEMA', 'analytics') }}"
       threads: 4
+    sandbox:  # where DataSentinel tests a fix with dbt; reads everything else from dev (dbt's --defer)
+      type: postgres
+      host: "{{ env_var('PGHOST', 'localhost') }}"
+      port: 5432
+      user: postgres
+      password: "{{ env_var('PGPASSWORD', 'datasentinel') }}"
+      dbname: shop
+      schema: "{{ env_var('DBT_SCHEMA', 'analytics') }}_ds_sandbox"
+      threads: 4
