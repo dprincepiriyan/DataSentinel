@@ -1,0 +1,221 @@
+{
+ "fixer": "rules+qwen3:14b",
+ "results": [
+  {
+   "scenario": "rename_amount",
+   "fixable": true,
+   "dbt_alone": [
+    "stg_payments: error"
+   ],
+   "outcome": "fixed",
+   "root": "raw_payments",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "explanation": "Map the new source schema back to the contract: amount <- \"total_amount\"",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_payments\", \"transform\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"order_id\\\" AS \\\"order_id\\\",\\n      \\\"payment_method\\\" AS \\\"payment_method\\\",\\n      \\\"total_amount\\\" AS \\\"amount\\\"\\n    FROM ds_eval.raw_payments\\n  ) AS raw_payments\\n), renamed AS (\\n  SELECT\\n    id AS payment_id,\\n    order_id,\\n    payment_method,\\n    amount /* `amount` is currently stored in cents, so we convert it to dollars */ / 100 AS amount\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_payments\", \"passed\": true, \"rows\": 113, \"failures\": [], \"profile\": {\"payment_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"113\", \"avg\": \"57\"}, \"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50.0354\"}, \"payment_method\": {\"type\": \"VARCHAR\", \"values\": [\"bank_transfer\", \"coupon\", \"credit_card\", \"gift_card\"]}, \"amount\": {\"type\": \"INTEGER\", \"min\": \"0\", \"max\": \"30\", \"avg\": \"14.7965\"}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}], \"model_file\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"order_id\\\" AS \\\"order_id\\\",\\n      \\\"payment_method\\\" AS \\\"payment_method\\\",\\n      \\\"total_amount\\\" AS \\\"amount\\\"\\n    FROM {{ ref('raw_payments') }}\\n  ) AS raw_payments\\n), renamed AS (\\n  SELECT\\n    id AS payment_id,\\n    order_id,\\n    payment_method,\\n    amount /* `amount` is currently stored in cents, so we convert it to dollars */ / 100 AS amount\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "rename_status",
+   "fixable": true,
+   "dbt_alone": [
+    "stg_orders: error"
+   ],
+   "outcome": "fixed",
+   "root": "raw_orders",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "explanation": "Map the new source schema back to the contract: status <- \"order_status\"",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_orders\", \"transform\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"user_id\\\" AS \\\"user_id\\\",\\n      \\\"order_date\\\" AS \\\"order_date\\\",\\n      \\\"order_status\\\" AS \\\"status\\\"\\n    FROM ds_eval.raw_orders\\n  ) AS raw_orders\\n), renamed AS (\\n  SELECT\\n    id AS order_id,\\n    user_id AS customer_id,\\n    order_date,\\n    status\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_orders\", \"passed\": true, \"rows\": 99, \"failures\": [], \"profile\": {\"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50\"}, \"customer_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"48.2525\"}, \"order_date\": {\"type\": \"DATE\", \"min\": \"2018-01-01\", \"max\": \"2018-04-09\"}, \"status\": {\"type\": \"VARCHAR\", \"values\": [\"completed\", \"placed\", \"return_pending\", \"returned\", \"shipped\"]}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}], \"model_file\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"user_id\\\" AS \\\"user_id\\\",\\n      \\\"order_date\\\" AS \\\"order_date\\\",\\n      \\\"order_status\\\" AS \\\"status\\\"\\n    FROM {{ ref('raw_orders') }}\\n  ) AS raw_orders\\n), renamed AS (\\n  SELECT\\n    id AS order_id,\\n    user_id AS customer_id,\\n    order_date,\\n    status\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "amount_text",
+   "fixable": true,
+   "dbt_alone": [
+    "stg_payments: error"
+   ],
+   "outcome": "fixed",
+   "root": "raw_payments",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "explanation": "Map the new source schema back to the contract: amount <- CAST(\"amount\" AS INTEGER)",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_payments\", \"transform\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"order_id\\\" AS \\\"order_id\\\",\\n      \\\"payment_method\\\" AS \\\"payment_method\\\",\\n      CAST(\\\"amount\\\" AS INT) AS \\\"amount\\\"\\n    FROM ds_eval.raw_payments\\n  ) AS raw_payments\\n), renamed AS (\\n  SELECT\\n    id AS payment_id,\\n    order_id,\\n    payment_method,\\n    amount /* `amount` is currently stored in cents, so we convert it to dollars */ / 100 AS amount\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_payments\", \"passed\": true, \"rows\": 113, \"failures\": [], \"profile\": {\"payment_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"113\", \"avg\": \"57\"}, \"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50.0354\"}, \"payment_method\": {\"type\": \"VARCHAR\", \"values\": [\"bank_transfer\", \"coupon\", \"credit_card\", \"gift_card\"]}, \"amount\": {\"type\": \"INTEGER\", \"min\": \"0\", \"max\": \"30\", \"avg\": \"14.7965\"}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}], \"model_file\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"order_id\\\" AS \\\"order_id\\\",\\n      \\\"payment_method\\\" AS \\\"payment_method\\\",\\n      CAST(\\\"amount\\\" AS INT) AS \\\"amount\\\"\\n    FROM {{ ref('raw_payments') }}\\n  ) AS raw_payments\\n), renamed AS (\\n  SELECT\\n    id AS payment_id,\\n    order_id,\\n    payment_method,\\n    amount /* `amount` is currently stored in cents, so we convert it to dollars */ / 100 AS amount\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "order_date_text",
+   "fixable": true,
+   "dbt_alone": [],
+   "outcome": "fixed",
+   "root": "raw_orders",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "explanation": "Map the new source schema back to the contract: order_date <- CAST(\"order_date\" AS DATE)",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_orders\", \"transform\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"user_id\\\" AS \\\"user_id\\\",\\n      CAST(\\\"order_date\\\" AS DATE) AS \\\"order_date\\\",\\n      \\\"status\\\" AS \\\"status\\\"\\n    FROM ds_eval.raw_orders\\n  ) AS raw_orders\\n), renamed AS (\\n  SELECT\\n    id AS order_id,\\n    user_id AS customer_id,\\n    order_date,\\n    status\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_orders\", \"passed\": true, \"rows\": 99, \"failures\": [], \"profile\": {\"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50\"}, \"customer_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"48.2525\"}, \"order_date\": {\"type\": \"DATE\", \"min\": \"2018-01-01\", \"max\": \"2018-04-09\"}, \"status\": {\"type\": \"VARCHAR\", \"values\": [\"completed\", \"placed\", \"return_pending\", \"returned\", \"shipped\"]}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}], \"model_file\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"user_id\\\" AS \\\"user_id\\\",\\n      CAST(\\\"order_date\\\" AS DATE) AS \\\"order_date\\\",\\n      \\\"status\\\" AS \\\"status\\\"\\n    FROM {{ ref('raw_orders') }}\\n  ) AS raw_orders\\n), renamed AS (\\n  SELECT\\n    id AS order_id,\\n    user_id AS customer_id,\\n    order_date,\\n    status\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "amount_x100",
+   "fixable": true,
+   "dbt_alone": [],
+   "outcome": "missed",
+   "root": "raw_payments",
+   "final_state": "ESCALATED",
+   "cause": null,
+   "explanation": "agent stopped after 3 steps and 17177 tokens: no attempt passed the sandbox",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "method_upper",
+   "fixable": true,
+   "dbt_alone": [
+    "accepted_values_stg_payments_payment_method__credit_card__coupon__bank_transfer__gift_card: fail"
+   ],
+   "outcome": "fixed",
+   "root": "stg_payments",
+   "final_state": "RESOLVED",
+   "cause": "bad_values",
+   "explanation": "The payment_method column in raw_payments had values in uppercase (e.g., 'BANK_TRANSFER') that didn't match the contract's expected lowercase values. The fix applies lower() to convert the case, aligning with the accepted_values test.",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_payments\", \"transform\": \"with source as (\\n    select * from \\\"ds_eval\\\".\\\"raw_payments\\\"\\n\\n),\\n\\nrenamed as (\\n\\n    select\\n        id as payment_id,\\n        order_id,\\n        lower(payment_method) as payment_method,\\n\\n        -- `amount` is currently stored in cents, so we convert it to dollars\\n        amount / 100 as amount\\n\\n    from source\\n\\n)\\n\\nselect * from renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_payments\", \"passed\": true, \"rows\": 113, \"failures\": [], \"profile\": {\"payment_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"113\", \"avg\": \"57\"}, \"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50.0354\"}, \"payment_method\": {\"type\": \"VARCHAR\", \"values\": [\"bank_transfer\", \"coupon\", \"credit_card\", \"gift_card\"]}, \"amount\": {\"type\": \"INTEGER\", \"min\": \"0\", \"max\": \"30\", \"avg\": \"14.7965\"}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}], \"model_file\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM {{ ref('raw_payments') }}\\n), renamed AS (\\n  SELECT\\n    id AS payment_id,\\n    order_id,\\n    LOWER(payment_method) AS payment_method,\\n    amount /* `amount` is currently stored in cents, so we convert it to dollars */ / 100 AS amount\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "status_upper",
+   "fixable": true,
+   "dbt_alone": [
+    "accepted_values_stg_orders_status__placed__shipped__completed__return_pending__returned: fail"
+   ],
+   "outcome": "fixed",
+   "root": "stg_orders",
+   "final_state": "RESOLVED",
+   "cause": "bad_values",
+   "explanation": "Raw status values were uppercase (e.g., 'COMPLETED') while contract required lowercase. The fix applies lower() to status in the transform, converting values to match the accepted list ['placed', 'shipped', 'completed', 'return_pending', 'returned'].",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_orders\", \"transform\": \"with source as (\\n    select * from \\\"ds_eval\\\".\\\"raw_orders\\\"\\n),\\nrenamed as (\\n    select\\n        id as order_id,\\n        user_id as customer_id,\\n        order_date,\\n        lower(status) as status\\n    from source\\n)\\nselect * from renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_orders\", \"passed\": true, \"rows\": 99, \"failures\": [], \"profile\": {\"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50\"}, \"customer_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"48.2525\"}, \"order_date\": {\"type\": \"DATE\", \"min\": \"2018-01-01\", \"max\": \"2018-04-09\"}, \"status\": {\"type\": \"VARCHAR\", \"values\": [\"completed\", \"placed\", \"return_pending\", \"returned\", \"shipped\"]}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}], \"model_file\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM {{ ref('raw_orders') }}\\n), renamed AS (\\n  SELECT\\n    id AS order_id,\\n    user_id AS customer_id,\\n    order_date,\\n    LOWER(status) AS status\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "duplicate_payments",
+   "fixable": true,
+   "dbt_alone": [
+    "unique_stg_payments_payment_id: fail"
+   ],
+   "outcome": "missed",
+   "root": "stg_payments",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "explanation": "The raw_payments.source.id column contains duplicate values, causing stg_payments.payment_id to fail uniqueness checks. The source data has 11 duplicate id entries, but the pipeline transform cannot modify or filter records to resolve this without losing data.",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "drop_method",
+   "fixable": false,
+   "dbt_alone": [
+    "stg_payments: error"
+   ],
+   "outcome": "correctly escalated",
+   "root": "raw_payments",
+   "final_state": "ESCALATED",
+   "cause": "schema_change",
+   "explanation": "The source (dbt_seed) for raw_payments has removed the 'payment_method' column, causing the pipeline's output to miss a required column in its contract. The transform cannot generate this column as it is no longer present in the source data.",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "null_order_ids",
+   "fixable": false,
+   "dbt_alone": [
+    "not_null_stg_orders_order_id: fail"
+   ],
+   "outcome": "correctly escalated",
+   "root": "stg_orders",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "explanation": "The upstream table ds_eval.raw_orders has 19 nulls in the id column, which is mapped to order_id in the stg_orders pipeline. The contract requires order_id to be not null, but the source data contains invalid null values that cannot be fixed by the pipeline transform.",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "most_payments_missing",
+   "fixable": false,
+   "dbt_alone": [
+    "not_null_orders_amount: fail",
+    "not_null_orders_coupon_amount: fail",
+    "not_null_orders_bank_transfer_amount: fail",
+    "not_null_orders_credit_card_amount: fail",
+    "not_null_orders_gift_card_amount: fail"
+   ],
+   "outcome": "correctly escalated",
+   "root": "raw_payments",
+   "final_state": "ESCALATED",
+   "cause": "source_outage",
+   "explanation": "The raw_payments pipeline's source (dbt_seed) is returning an insufficient number of rows (22 observed, expected 56.5-226). The transform is correct (SELECT * FROM source), but the source data itself is missing records. Since the source cannot be modified by this process, the issue must be addressed upstream.",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "empty_customers",
+   "fixable": false,
+   "dbt_alone": [
+    "relationships_orders_customer_id__customer_id__ref_customers_: fail"
+   ],
+   "outcome": "correctly escalated",
+   "root": "raw_customers",
+   "final_state": "ESCALATED",
+   "cause": "source_outage",
+   "explanation": "The raw_customers pipeline's source (dbt_seed) is empty, resulting in zero rows. The transform SQL is correct, but without data from the source, the pipeline cannot produce the required output. This is a source outage as the seed data is missing.",
+   "incidents": 1,
+   "fixes": []
+  }
+ ]
+}
