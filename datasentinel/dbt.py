@@ -93,7 +93,8 @@ def load(project: Path) -> dict[str, dict]:
             # compiled SQL without the database name, so lineage reads schema.table like everywhere else
             "transform": (n.get("compiled_code") or n["raw_code"]).replace(f'"{n["database"]}".', "") if model else "SELECT * FROM source",
             "contract": {"columns": columns},
-            "_yaml": n["raw_code"] if model else n["checksum"]["checksum"], "_path": project / n["original_file_path"], "_dbt": n["resource_type"],
+            # the model file exactly as it is, so a rollback puts back the same file
+            "_yaml": (project / n["original_file_path"]).read_text() if model else n["checksum"]["checksum"], "_path": project / n["original_file_path"], "_dbt": n["resource_type"],
             "_tests": tests.get(name, set()), "_project": project,
         }
     return pipelines
@@ -107,6 +108,25 @@ def model_sql(sql: str, pipelines: dict) -> str:
         if (pid := targets.get(f"{table.db}.{table.name}")) is not None:
             table.replace(exp.Table(this=exp.to_identifier(f"__ref_{pid}__"), alias=table.args.get("alias")))
     return re.sub(r'"?__ref_(\w+?)__"?', r"{{ ref('\1') }}", tree.sql(dialect="postgres", pretty=True))
+
+
+def accept_shape(pipelines: dict, con, db, raw: str, incident_id: int, after_run: int) -> dict:
+    """A deployed fix handles the raw table's new shape, so make it the contract and restart drift history from it.
+
+    Returns the contract file as it was, so a rollback can put it back.
+    """
+    path = pipelines[raw]["_project"] / CONTRACTS
+    before = path.read_text()
+    contracts = yaml.safe_load(before)
+    con.execute("CALL postgres_clear_cache()")
+    contracts["contracts"][raw]["columns"] = detector.schema(con, pipelines[raw]["target"])
+    path.write_text(yaml.safe_dump(contracts, sort_keys=False))
+    pipelines[raw]["contract"]["columns"] = {c: {**pipelines[raw]["contract"]["columns"].get(c, {}), "type": t}
+                                            for c, t in contracts["contracts"][raw]["columns"].items()}
+    with db:
+        db.executemany("INSERT INTO drift_resets (pipeline, after_run, incident_id) VALUES (?, ?, ?)",
+                       [(pid, after_run, incident_id) for pid in [raw, *lineage.downstream(pipelines, raw)]])
+    return {"path": str(path), "text": before}
 
 
 def run_one(project: Path, con, db):

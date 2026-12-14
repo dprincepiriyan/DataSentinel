@@ -7,7 +7,7 @@ import duckdb
 import yaml
 from sqlglot import exp, parse_one
 
-from . import incidents, lineage, patches, registry, runner, sandbox, store
+from . import dbt, incidents, lineage, patches, registry, runner, sandbox, store
 
 MIN_CONFIDENCE = 0.9
 MAPPING_NODES = {exp.Select, exp.From, exp.Table, exp.Identifier, exp.Column, exp.Dot, exp.Alias, exp.Cast, exp.DataType}
@@ -34,7 +34,8 @@ def step(pipelines_dir, con, db, landing_dir: Path) -> list[int]:
         return []
     moved += _accept(pipelines_dir, con, db, landing_dir)
     for a in db.execute(
-        """SELECT a.*, f.incident_id, f.patch_json, i.root_pipeline FROM approvals a
+        """SELECT a.*, f.incident_id, f.patch_json, json_extract(f.patch_json, '$.pipeline') AS patched, i.root_pipeline AS failed, i.breaker_id
+           FROM approvals a
            JOIN fixes f ON f.id = a.fix_id JOIN incidents i ON i.id = f.incident_id
            WHERE a.decision IS NOT NULL AND i.state IN ('TESTED', 'AWAITING_APPROVAL') ORDER BY a.fix_id""").fetchall():
         if a["decision"] == "rejected":
@@ -43,8 +44,8 @@ def step(pipelines_dir, con, db, landing_dir: Path) -> list[int]:
             continue
         if (pipelines := _load(pipelines_dir, db)) is None:
             break  # wait until the files are valid again
-        if a["root_pipeline"] not in pipelines:
-            incidents.transition(db, a["incident_id"], "ESCALATED", {"reason": f"pipeline {a['root_pipeline']} no longer exists"})
+        if a["patched"] not in pipelines:
+            incidents.transition(db, a["incident_id"], "ESCALATED", {"reason": f"pipeline {a['patched']} no longer exists"})
             moved.append(a["incident_id"])
         elif _deploy(pipelines, pipelines_dir, con, db, landing_dir, a):
             moved.append(a["incident_id"])
@@ -91,7 +92,7 @@ def _gate(pipelines_dir, db) -> list[int] | None:
     if (pipelines := _load(pipelines_dir, db)) is None:
         return None
     for inc in tested:
-        root = inc["root_pipeline"]
+        root = json.loads(inc["patch_json"])["pipeline"]
         if root not in pipelines:
             incidents.transition(db, inc["id"], "ESCALATED", {"reason": f"pipeline {root} no longer exists"})
             continue
@@ -105,21 +106,26 @@ def _gate(pipelines_dir, db) -> list[int] | None:
     return [inc["id"] for inc in tested]
 
 
-def _load(pipelines_dir, db) -> dict | None:
+def _definitions(pipelines_dir) -> dict:
+    """Pipelines from a folder of YAML files, or from a dbt project."""
+    return dbt.load(Path(pipelines_dir)) if (Path(pipelines_dir) / "dbt_project.yml").exists() else registry.load(pipelines_dir)
+
+
+def _load(pipelines_dir, db, by: str = "registry") -> dict | None:
     """The current pipelines, or None while a file is broken. The worker reports the error every cycle."""
     try:
-        pipelines = registry.load(pipelines_dir)
-    except (ValueError, OSError):
+        pipelines = _definitions(pipelines_dir)
+    except (ValueError, OSError, RuntimeError):  # RuntimeError: dbt couldn't compile the project
         return None
-    registry.sync_versions(db, pipelines)
+    registry.sync_versions(db, pipelines, by)
     return pipelines
 
 
 def _deploy(pipelines, pipelines_dir, con, db, landing_dir, a) -> bool:
     """Deploy an approved fix and recover everything it unblocks. False if it has to wait for an upstream incident."""
-    incident_id, root = a["incident_id"], a["root_pipeline"]
+    incident_id, root, failed_at = a["incident_id"], a["patched"], a["failed"]
     path = pipelines[root]["_path"]
-    others = runner.open_breakers(db).keys() & pipelines.keys() - {root}
+    others = runner.open_breakers(db).keys() & pipelines.keys() - {root, failed_at}  # failed_at: this incident's own breaker
     blocked = others | {pid for other in others for pid in lineage.downstream(pipelines, other)}
     if root in blocked:
         return False
@@ -131,42 +137,54 @@ def _deploy(pipelines, pipelines_dir, con, db, landing_dir, a) -> bool:
 
     by = f"fix {a['fix_id']}, approved by {a['decided_by']}"
     incidents.transition(db, incident_id, "DEPLOYED", {"fix_id": a["fix_id"], "replaces_version": a["base_version"], "approved_by": a["decided_by"]})
+    is_dbt = bool(pipelines[root].get("_dbt"))
     try:
-        definition = {**yaml.safe_load(pipelines[root]["_yaml"]), "transform": json.loads(a["patch_json"])["transform"]}
-        _write(path, registry.dump(definition))
-        pipelines = registry.load(pipelines_dir)
-        registry.sync_versions(db, pipelines, by)
+        transform = json.loads(a["patch_json"])["transform"]
+        if is_dbt:
+            _write(path, dbt.model_sql(transform, pipelines))
+        else:
+            _write(path, registry.dump({**yaml.safe_load(pipelines[root]["_yaml"]), "transform": transform}))
+        pipelines = _load(pipelines_dir, db, by)
         # pipelines held back by another open incident stay paused; that incident's recovery runs them
         chain = [pid for pid in [root, *lineage.downstream(pipelines, root)] if pid not in blocked]
         last_run = db.execute("SELECT max(id) FROM runs").fetchone()[0]
-        incidents.transition(db, incident_id, "RECOVERING", {"version": pipelines[root]["_version"], "pipelines": chain, "after_run": last_run})
-        con.begin()  # all tables change together or not at all
+        detail = {"version": pipelines[root]["_version"], "pipelines": chain, "after_run": last_run}
+        if failed_at != root:  # a dbt raw table still sends the new shape; the fix handles it, so that shape is its normal now
+            detail["contract_before"] = dbt.accept_shape(pipelines, con, db, failed_at, incident_id, last_run)
+            chain = [failed_at, *chain]
+        incidents.transition(db, incident_id, "RECOVERING", detail)
+        if not is_dbt:  # dbt commits its own tables, and DuckDB only reads them: an open transaction would just hold a lock
+            con.begin()  # all tables change together or not at all
+        run = dbt.run_one(pipelines[root]["_project"], con, db) if is_dbt else None
         for pid in chain:
-            _, status, error, _ = runner.run_pipeline(pipelines[pid], con, db, landing_dir, replay=batch if pid == root else None)
+            _, status, error, _ = run(pipelines[pid]) if run else runner.run_pipeline(pipelines[pid], con, db, landing_dir, replay=batch if pid == root else None)
             if status != "success":
                 raise RuntimeError(f"{pid} failed after the deploy: {error}")
-        con.commit()
+        if not is_dbt:
+            con.commit()
     except Exception as e:
         try:
             con.rollback()
         except duckdb.TransactionException:
-            pass  # failed before the transaction started
+            pass  # failed before the transaction started, or a dbt deploy, which has none
         _roll_back(path, db, incident_id, str(e))
         return True
     incidents.transition(db, incident_id, "VALIDATED", {"pipelines": len(chain)})
     with db:
-        db.execute("UPDATE breakers SET closed_at = ? WHERE root_pipeline = ? AND closed_at IS NULL", (store.now(), root))
+        db.execute("UPDATE breakers SET closed_at = ? WHERE id = ?", (store.now(), a["breaker_id"]))
     incidents.transition(db, incident_id, "RESOLVED", {"note": f"fix deployed, {len(chain)} pipelines recovered and validated"})
     return True
 
 
 def _stale(pipelines, con, db, a, batch) -> str | None:
     """The pipeline or its source may have changed while the fix waited for approval, so check again right before deploying."""
-    root = a["root_pipeline"]
+    root = a["patched"]
     if pipelines[root]["_version"] != a["base_version"]:
         return f"{root} was edited after this fix was tested (version {a['base_version']} is now {pipelines[root]['_version']})"
     try:
-        report = sandbox.run(patches.validate(json.loads(a["patch_json"]), root, pipelines), pipelines, con, db, batch)
+        patched = patches.validate(json.loads(a["patch_json"]), root, pipelines)
+        report = (dbt.sandbox_run(patched["_project"], pipelines, con, db, root, dbt.model_sql(patched["transform"], pipelines))
+                  if patched.get("_dbt") else sandbox.run(patched, pipelines, con, db, batch))
     except patches.PatchError as e:
         return f"the fix is no longer valid: {e}"
     if report["passed"]:
@@ -183,14 +201,17 @@ def _write(path: Path, text: str) -> None:
 
 def _roll_back(path: Path, db, incident_id: int, reason: str) -> None:
     """Put the previous pipeline version back and hand over to a human. The warehouse transaction is already undone."""
-    a = db.execute("""SELECT a.base_version, i.root_pipeline, v.yaml FROM approvals a
+    a = db.execute("""SELECT a.base_version, v.pipeline AS root_pipeline, v.yaml FROM approvals a
                       JOIN fixes f ON f.id = a.fix_id JOIN incidents i ON i.id = f.incident_id
-                      JOIN pipeline_versions v ON v.pipeline = i.root_pipeline AND v.version = a.base_version
+                      JOIN pipeline_versions v ON v.pipeline = json_extract(f.patch_json, '$.pipeline') AND v.version = a.base_version
                       WHERE i.id = ? ORDER BY a.fix_id DESC LIMIT 1""", (incident_id,)).fetchone()
     _write(path, a["yaml"])
     recovering = db.execute("SELECT detail_json FROM incident_events WHERE incident_id = ? AND to_state = 'RECOVERING'", (incident_id,)).fetchone()
     with db:
         db.execute("UPDATE pipeline_versions SET active = (version = ?) WHERE pipeline = ?", (a["base_version"], a["root_pipeline"]))
+        db.execute("DELETE FROM drift_resets WHERE incident_id = ?", (incident_id,))
+        if recovering and (before := json.loads(recovering[0]).get("contract_before")):
+            _write(Path(before["path"]), before["text"])
         if recovering:  # their tables were undone, so these runs must not count as good history
             db.execute("UPDATE runs SET status = 'rolled_back' WHERE id > ? AND status = 'success'", (json.loads(recovering[0])["after_run"],))
     incidents.transition(db, incident_id, "ROLLED_BACK", {"reason": reason, "restored_version": a["base_version"]})
@@ -202,6 +223,8 @@ def recover_interrupted(pipelines_dir, db) -> None:
     why = "the platform stopped in the middle of this step"
     for inc in db.execute("SELECT id, state, root_pipeline FROM incidents WHERE state IN ('REMEDIATING', 'DEPLOYED', 'RECOVERING', 'ROLLED_BACK')").fetchall():
         if inc["state"] in ("DEPLOYED", "RECOVERING"):
-            _roll_back(registry.load(pipelines_dir)[inc["root_pipeline"]]["_path"], db, inc["id"], why)
+            patched = db.execute("""SELECT json_extract(f.patch_json, '$.pipeline') FROM approvals a JOIN fixes f ON f.id = a.fix_id
+                                    WHERE f.incident_id = ? ORDER BY a.fix_id DESC LIMIT 1""", (inc["id"],)).fetchone()[0]
+            _roll_back(_definitions(pipelines_dir)[patched]["_path"], db, inc["id"], why)
         else:
             incidents.transition(db, inc["id"], "ESCALATED", {"reason": why})

@@ -20,6 +20,11 @@ cd demo/jaffle_shop && ../../.venv-dbt/bin/dbt build --profiles-dir . && cd -
 `dbt.onboard()` while the project was healthy. dbt's own tests (`not_null`, `unique`, `accepted_values`) are added to it
 from the manifest.
 
+When a raw table breaks, the fix goes in its staging model: tested by dbt in the `sandbox` target of `profiles.yml`
+(reading everything else from the dev target with `--defer`), and after approval written back to the model file as dbt
+SQL. `tests/test_dbt.py` walks through it: payments x100, the agent's fix, approval, and the orders report back at the
+right revenue.
+
 Found while onboarding:
 - dbt's tests pass when payment amounts arrive 100 times too large. DataSentinel's drift checks catch it and keep the
   `orders` and `customers` tables at their last good data.
