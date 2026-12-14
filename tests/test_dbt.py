@@ -3,27 +3,28 @@ skipped without them. Works in its own schema on a copy of the project, so the d
 import json
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from datasentinel import dbt, lineage, registry, runner, store
 
 DBT = Path(".venv-dbt/bin/dbt")
-DSN = "host=localhost port=5432 dbname=shop user=postgres password=datasentinel"
+from eval.dbt_eval import DSN
 
 
 def psql(sql):
-    subprocess.run(["docker", "exec", "datasentinel-pg", "psql", "-U", "postgres", "-d", "shop", "-qc", sql], check=True, capture_output=True)
+    from eval.dbt_eval import psql as run
+    run(sql)
 
 
 @pytest.fixture
 def shop(tmp_path, monkeypatch):
     try:
         psql("SELECT 1")
-    except (OSError, subprocess.CalledProcessError):
-        pytest.skip("the Postgres container is not running")
+    except duckdb.Error:
+        pytest.skip("Postgres is not running")
     if not DBT.exists():
         pytest.skip("dbt is not installed in .venv-dbt")
     project = tmp_path / "jaffle_shop"

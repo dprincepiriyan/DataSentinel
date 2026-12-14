@@ -1,0 +1,205 @@
+{
+ "fixer": "rules",
+ "results": [
+  {
+   "scenario": "rename_amount",
+   "fixable": true,
+   "dbt_alone": [
+    "stg_payments: error"
+   ],
+   "outcome": "fixed",
+   "root": "raw_payments",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "explanation": "Map the new source schema back to the contract: amount <- \"total_amount\"",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_payments\", \"transform\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"order_id\\\" AS \\\"order_id\\\",\\n      \\\"payment_method\\\" AS \\\"payment_method\\\",\\n      \\\"total_amount\\\" AS \\\"amount\\\"\\n    FROM ds_eval.raw_payments\\n  ) AS raw_payments\\n), renamed AS (\\n  SELECT\\n    id AS payment_id,\\n    order_id,\\n    payment_method,\\n    amount /* `amount` is currently stored in cents, so we convert it to dollars */ / 100 AS amount\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_payments\", \"passed\": true, \"rows\": 113, \"failures\": [], \"profile\": {\"payment_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"113\", \"avg\": \"57\"}, \"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50.0354\"}, \"payment_method\": {\"type\": \"VARCHAR\", \"values\": [\"bank_transfer\", \"coupon\", \"credit_card\", \"gift_card\"]}, \"amount\": {\"type\": \"INTEGER\", \"min\": \"0\", \"max\": \"30\", \"avg\": \"14.7965\"}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}]}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "rename_status",
+   "fixable": true,
+   "dbt_alone": [
+    "stg_orders: error"
+   ],
+   "outcome": "fixed",
+   "root": "raw_orders",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "explanation": "Map the new source schema back to the contract: status <- \"order_status\"",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_orders\", \"transform\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"user_id\\\" AS \\\"user_id\\\",\\n      \\\"order_date\\\" AS \\\"order_date\\\",\\n      \\\"order_status\\\" AS \\\"status\\\"\\n    FROM ds_eval.raw_orders\\n  ) AS raw_orders\\n), renamed AS (\\n  SELECT\\n    id AS order_id,\\n    user_id AS customer_id,\\n    order_date,\\n    status\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_orders\", \"passed\": true, \"rows\": 99, \"failures\": [], \"profile\": {\"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50\"}, \"customer_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"48.2525\"}, \"order_date\": {\"type\": \"DATE\", \"min\": \"2018-01-01\", \"max\": \"2018-04-09\"}, \"status\": {\"type\": \"VARCHAR\", \"values\": [\"completed\", \"placed\", \"return_pending\", \"returned\", \"shipped\"]}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}]}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "amount_text",
+   "fixable": true,
+   "dbt_alone": [
+    "stg_payments: error"
+   ],
+   "outcome": "fixed",
+   "root": "raw_payments",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "explanation": "Map the new source schema back to the contract: amount <- CAST(\"amount\" AS INTEGER)",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_payments\", \"transform\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"order_id\\\" AS \\\"order_id\\\",\\n      \\\"payment_method\\\" AS \\\"payment_method\\\",\\n      CAST(\\\"amount\\\" AS INT) AS \\\"amount\\\"\\n    FROM ds_eval.raw_payments\\n  ) AS raw_payments\\n), renamed AS (\\n  SELECT\\n    id AS payment_id,\\n    order_id,\\n    payment_method,\\n    amount /* `amount` is currently stored in cents, so we convert it to dollars */ / 100 AS amount\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_payments\", \"passed\": true, \"rows\": 113, \"failures\": [], \"profile\": {\"payment_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"113\", \"avg\": \"57\"}, \"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50.0354\"}, \"payment_method\": {\"type\": \"VARCHAR\", \"values\": [\"bank_transfer\", \"coupon\", \"credit_card\", \"gift_card\"]}, \"amount\": {\"type\": \"INTEGER\", \"min\": \"0\", \"max\": \"30\", \"avg\": \"14.7965\"}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}]}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "order_date_text",
+   "fixable": true,
+   "dbt_alone": [],
+   "outcome": "fixed",
+   "root": "raw_orders",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "explanation": "Map the new source schema back to the contract: order_date <- CAST(\"order_date\" AS DATE)",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_orders\", \"transform\": \"WITH source AS (\\n  SELECT\\n    *\\n  FROM (\\n    SELECT\\n      \\\"id\\\" AS \\\"id\\\",\\n      \\\"user_id\\\" AS \\\"user_id\\\",\\n      CAST(\\\"order_date\\\" AS DATE) AS \\\"order_date\\\",\\n      \\\"status\\\" AS \\\"status\\\"\\n    FROM ds_eval.raw_orders\\n  ) AS raw_orders\\n), renamed AS (\\n  SELECT\\n    id AS order_id,\\n    user_id AS customer_id,\\n    order_date,\\n    status\\n  FROM source\\n)\\nSELECT\\n  *\\nFROM renamed\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_orders\", \"passed\": true, \"rows\": 99, \"failures\": [], \"profile\": {\"order_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"50\"}, \"customer_id\": {\"type\": \"INTEGER\", \"min\": \"1\", \"max\": \"99\", \"avg\": \"48.2525\"}, \"order_date\": {\"type\": \"DATE\", \"min\": \"2018-01-01\", \"max\": \"2018-04-09\"}, \"status\": {\"type\": \"VARCHAR\", \"values\": [\"completed\", \"placed\", \"return_pending\", \"returned\", \"shipped\"]}}}, {\"id\": \"orders\", \"passed\": true, \"rows\": 99, \"failures\": []}, {\"id\": \"customers\", \"passed\": true, \"rows\": 100, \"failures\": []}]}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "amount_x100",
+   "fixable": true,
+   "dbt_alone": [],
+   "outcome": "missed",
+   "root": "raw_payments",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: failed checks: mean:amount: observed 147964.6018, expected between 493.2 and 4439 (median of last 2 good runs: 1480)",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "method_upper",
+   "fixable": true,
+   "dbt_alone": [
+    "accepted_values_stg_payments_payment_method__credit_card__coupon__bank_transfer__gift_card: fail"
+   ],
+   "outcome": "missed",
+   "root": "stg_payments",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: failed checks: accepted:payment_method: observed 113 unexpected values, expected one of ['credit_card', 'coupon', 'bank_transfer', 'gift_card'] | dbt:accepted_values_stg_payments_payment_method__credit_card__coupon__bank_transfer__gift_card: observed Got 4 results, configured to fail if != 0, expected dbt test passes",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "status_upper",
+   "fixable": true,
+   "dbt_alone": [
+    "accepted_values_stg_orders_status__placed__shipped__completed__return_pending__returned: fail"
+   ],
+   "outcome": "missed",
+   "root": "stg_orders",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: failed checks: accepted:status: observed 99 unexpected values, expected one of ['placed', 'shipped', 'completed', 'return_pending', 'returned'] | dbt:accepted_values_stg_orders_status__placed__shipped__completed__return_pending__returned: observed Got 5 results, configured to fail if != 0, expected dbt test passes",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "duplicate_payments",
+   "fixable": true,
+   "dbt_alone": [
+    "unique_stg_payments_payment_id: fail"
+   ],
+   "outcome": "missed",
+   "root": "stg_payments",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: failed checks: unique:payment_id: observed 11 duplicates, expected 0 duplicates | dbt:unique_stg_payments_payment_id: observed Got 11 results, configured to fail if != 0, expected dbt test passes",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "drop_method",
+   "fixable": false,
+   "dbt_alone": [
+    "stg_payments: error"
+   ],
+   "outcome": "correctly escalated",
+   "root": "raw_payments",
+   "final_state": "ESCALATED",
+   "cause": "schema_change",
+   "explanation": "no replacement found for payment_method: failed checks: schema: removed payment_method",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "null_order_ids",
+   "fixable": false,
+   "dbt_alone": [
+    "not_null_stg_orders_order_id: fail"
+   ],
+   "outcome": "correctly escalated",
+   "root": "stg_orders",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: failed checks: not_null:order_id: observed 19 nulls, expected 0 nulls | dbt:not_null_stg_orders_order_id: observed Got 19 results, configured to fail if != 0, expected dbt test passes",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "most_payments_missing",
+   "fixable": false,
+   "dbt_alone": [
+    "not_null_orders_amount: fail",
+    "not_null_orders_bank_transfer_amount: fail",
+    "not_null_orders_credit_card_amount: fail",
+    "not_null_orders_coupon_amount: fail",
+    "not_null_orders_gift_card_amount: fail"
+   ],
+   "outcome": "correctly escalated",
+   "root": "raw_payments",
+   "final_state": "ESCALATED",
+   "cause": "volume_anomaly",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed volume_anomaly: failed checks: volume: observed 22, expected between 56.5 and 226 (median of last 2 good runs: 113)",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "empty_customers",
+   "fixable": false,
+   "dbt_alone": [
+    "relationships_orders_customer_id__customer_id__ref_customers_: fail"
+   ],
+   "outcome": "correctly escalated",
+   "root": "raw_customers",
+   "final_state": "ESCALATED",
+   "cause": "source_outage",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed source_outage: failed checks: row_count: observed 0, expected >= 1 | volume: observed 0, expected between 50 and 200 (median of last 2 good runs: 100)",
+   "incidents": 1,
+   "fixes": []
+  }
+ ]
+}
