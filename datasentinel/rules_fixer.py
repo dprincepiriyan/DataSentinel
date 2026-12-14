@@ -5,7 +5,7 @@ and type changes (cast back). Everything else is diagnosed and escalated.
 """
 from difflib import SequenceMatcher
 
-from . import tools
+from . import dbt, tools
 from .detector import ident
 
 MIN_SIMILARITY = 0.5
@@ -14,7 +14,7 @@ MIN_SIMILARITY = 0.5
 def diagnose(incident: dict, is_raw: bool) -> str:
     error = incident["error"] or ""
     failed = {c["check"]: c for c in incident["failed_checks"]}
-    if not error.startswith("quarantined:"):  # the pipeline crashed instead of failing a check
+    if not error.startswith(("quarantined:", "failed checks:")):  # the pipeline crashed instead of failing a check (dbt says "failed checks")
         if not is_raw:
             return "transform_error"
         return "schema_change" if incident["has_batch"] else "source_outage"  # data arrived but no longer fits the SQL
@@ -59,24 +59,27 @@ def build_mapping(contract: dict, diff: dict, observed: dict, read_as: dict) -> 
 def fix(ctx, then=None) -> None:
     """then(ctx, reason, cause): called instead of escalating, to hand what the rules can't fix to another fixer."""
     incident = tools.get_incident(ctx)
-    p = ctx.pipelines[ctx.root]
+    p = ctx.pipelines[ctx.failed]  # the broken raw table, also when the fix goes in a dbt model that reads it
     is_raw = p["source"]["type"] != "warehouse"
     cause = diagnose(incident, is_raw)
     contract = p.get("contract", {}).get("columns")
     if cause != "schema_change" or not is_raw or not contract:
         (then or tools.escalate)(ctx, f"rules can only fix schema changes on raw pipelines with a contract; diagnosed {cause}: {incident['error']}", cause)
         return
-    schema = tools.get_schema_diff(ctx, ctx.root)
-    exprs, unmapped, confidence = build_mapping(contract, schema["diff"], schema["observed"], schema["read_as"])
+    schema = tools.get_schema_diff(ctx, ctx.failed)
+    read_as = schema.get("read_as") or {c: ident(c) for c in schema["observed"]}  # a dbt raw table is read by its column names
+    exprs, unmapped, confidence = build_mapping(contract, schema["diff"], schema["observed"], read_as)
     if unmapped:
         (then or tools.escalate)(ctx, f"no replacement found for {', '.join(unmapped)}: {incident['error']}", cause)
         return
     sql = "SELECT " + ",\n       ".join(f"{e} AS {ident(c)}" for c, e in exprs.items()) + "\nFROM source"
+    if ctx.root != ctx.failed:  # dbt: keep the staging model as it is, reading the raw table through this mapping
+        sql = dbt.shim(ctx.pipelines[ctx.root]["transform"], p["target"], sql.replace("FROM source", f"FROM {p['target']}"))
     patch = {"pipeline": ctx.root, "transform": sql}
     report = tools.run_sandbox(ctx, patch)
     if not report["passed"]:
         first = next((e for e in report["pipelines"] if not e["passed"]), {"id": ctx.root, "failures": [report["error"]]})
         (then or tools.escalate)(ctx, f"rules patch failed in the sandbox at {first['id']}: {'; '.join(first['failures'])}", cause)
         return
-    changes = [f"{c} <- {e}" for c, e in exprs.items() if e != schema["read_as"].get(c)]
+    changes = [f"{c} <- {e}" for c, e in exprs.items() if e != read_as.get(c)]
     tools.submit_fix(ctx, patch, cause, confidence, "Map the new source schema back to the contract: " + "; ".join(changes))

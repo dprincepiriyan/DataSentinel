@@ -126,3 +126,27 @@ def test_a_failed_dbt_recovery_puts_the_model_and_contract_back(shop, monkeypatc
     assert incidents.state(db, 1) == "ESCALATED"
     assert (project / "models/staging/stg_payments.sql").read_text() == sql and (project / "datasentinel.yml").read_text() == contract
     assert db.execute("SELECT count(*) FROM drift_resets").fetchone()[0] == 0
+
+
+def test_the_rules_map_a_renamed_raw_column_back_in_the_staging_model(shop):
+    from datasentinel import deploy, incidents, rules_fixer, tools
+    project, con, db = shop
+    dbt.dbt(project, "build", "--exclude", "resource_type:seed")
+    dbt.onboard(project, con)
+    pipelines = dbt.load(project)
+    registry.sync_versions(db, pipelines)
+    cycle = lambda: runner.run_cycle(pipelines, con, db, None, run=dbt.run_one(project, con, db))  # noqa: E731
+    cycle()
+    revenue = con.execute("SELECT sum(amount) FROM ds_test.orders").fetchone()[0]
+    psql("ALTER TABLE ds_test.raw_payments RENAME COLUMN amount TO total_amount")  # the loader renames a column
+    assert cycle()["raw_payments"] == "failed"
+    incidents.sync(db)
+    tools.remediate(db, con, pipelines, rules_fixer.fix, "rules")
+    assert incidents.state(db, 1) == "TESTED", db.execute("SELECT explanation FROM incidents").fetchone()[0]
+    deploy.step(project, con, db, None)
+    db.execute("UPDATE approvals SET decision = 'approved', decided_by = 'Asha' WHERE decision IS NULL")
+    db.commit()
+    deploy.step(project, con, db, None)
+    assert incidents.state(db, 1) == "RESOLVED"
+    assert '"total_amount" AS "amount"' in (project / "models/staging/stg_payments.sql").read_text()
+    assert con.execute("SELECT sum(amount) FROM ds_test.orders").fetchone()[0] == revenue

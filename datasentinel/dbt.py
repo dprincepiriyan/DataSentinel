@@ -129,6 +129,15 @@ def accept_shape(pipelines: dict, con, db, raw: str, incident_id: int, after_run
     return {"path": str(path), "text": before}
 
 
+def shim(sql: str, raw: str, mapping: str) -> str:
+    """The model's SQL with the raw table read through mapping (a DuckDB SELECT from it), as Postgres SQL."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    for table in list(tree.find_all(exp.Table)):
+        if f"{table.db}.{table.name}" == raw:
+            table.replace(exp.paren(sqlglot.parse_one(mapping, read="duckdb")).as_(table.alias or table.name))
+    return tree.sql(dialect="postgres", pretty=True)
+
+
 def run_one(project: Path, con, db):
     """run(p) for runner.run_cycle: build one model through dbt (with its tests), then check its table."""
     # shortcut: one dbt call per model (a few seconds each); for projects with hundreds of models, build a DAG level per call
