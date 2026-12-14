@@ -63,8 +63,11 @@ def incident(incident_id: int) -> dict:
                JOIN pipeline_versions v ON v.pipeline = ? AND v.version = a.base_version
                WHERE f.incident_id = ? ORDER BY a.fix_id DESC LIMIT 1""", (found[0]["root_pipeline"], incident_id)))), None)
         if approval:
-            old = yaml.safe_load(approval.pop("yaml")).get("transform", "SELECT * FROM source")
-            new = next(f["patch"]["transform"] for f in fixes if f["id"] == approval["fix_id"])
+            fix = next(f for f in fixes if f["id"] == approval["fix_id"])
+            if "model_file" in fix["sandbox"]:  # dbt: the model file as it is, and as the deploy will write it
+                old, new = approval.pop("yaml"), fix["sandbox"]["model_file"]
+            else:
+                old, new = yaml.safe_load(approval.pop("yaml")).get("transform", "SELECT * FROM source"), fix["patch"]["transform"]
             approval["diff"] = list(difflib.unified_diff(old.splitlines(), new.splitlines(), "current", "proposed", lineterm=""))
         failed = [r[0] for r in db.execute("SELECT check_name FROM check_results c JOIN breakers b ON b.run_id = c.run_id WHERE b.id = ? AND NOT c.passed",
                                            (found[0]["breaker_id"],))]

@@ -1,4 +1,6 @@
-"""python -m datasentinel [--once] [--interval SECONDS] [--fixer hybrid|agent|rules]"""
+"""python -m datasentinel [--pipelines DIR] [--once] [--interval SECONDS] [--fixer hybrid|agent|rules]
+
+DIR is a folder of pipeline YAML files, or a dbt project (then also --postgres "host=... dbname=... user=...")."""
 import argparse
 import json
 import sys
@@ -8,14 +10,14 @@ from pathlib import Path
 
 import duckdb
 
-from . import agent, deploy, incidents, llm, registry, rules_fixer, runner, store, tools
+from . import agent, dbt, deploy, incidents, llm, registry, rules_fixer, runner, store, tools
 
 
 def reload(pipelines_dir, last_good: dict | None) -> dict:
     """The current pipelines. While a file is broken, keep running the last good set: one typo must not stop the others."""
     try:
-        return registry.load(pipelines_dir)
-    except (ValueError, OSError) as e:
+        return deploy.definitions(pipelines_dir)
+    except (ValueError, OSError, RuntimeError) as e:  # RuntimeError: dbt couldn't compile the project
         if last_good is None:
             raise
         print(f"  pipeline files not reloaded, still using the last good ones: {e}", flush=True)
@@ -28,6 +30,7 @@ def main() -> int:
     parser.add_argument("--data", default="data")
     parser.add_argument("--interval", type=int, default=60, help="seconds between cycles")
     parser.add_argument("--once", action="store_true", help="run one cycle and exit (non-zero if anything failed)")
+    parser.add_argument("--postgres", metavar="DSN", help="the warehouse of a dbt project, read-only")
     parser.add_argument("--fixer", choices=["hybrid", "agent", "rules"], default="hybrid",
                         help="who remediates incidents; hybrid: the rules first, the agent for whatever they can't fix")
     args = parser.parse_args()
@@ -39,14 +42,18 @@ def main() -> int:
     data = Path(args.data)
     data.mkdir(exist_ok=True)
     db = store.connect(data / "state.db")
-    con = duckdb.connect(str(data / "warehouse.duckdb"))
+    project = Path(args.pipelines) if (Path(args.pipelines) / "dbt_project.yml").exists() else None
+    if project and not args.postgres:
+        parser.error("a dbt project needs --postgres with its warehouse's connection string")
+    con = dbt.connect(args.postgres, "warehouse") if project else duckdb.connect(str(data / "warehouse.duckdb"))
+    run = dbt.run_one(project, con, db) if project else None
     deploy.recover_interrupted(args.pipelines, db)
     # shortcut: every pipeline runs each cycle, add per-pipeline schedules if sources need different cadences
     pipelines = None
     while True:
         pipelines = reload(args.pipelines, pipelines)  # so edits and deploys are picked up
         registry.sync_versions(db, pipelines)
-        results = runner.run_cycle(pipelines, con, db, data / "landing")
+        results = runner.run_cycle(pipelines, con, db, None if project else data / "landing", run=run)
         counts = Counter(results.values())
         print(f"{store.now()} cycle: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())), flush=True)
         for pid, status in results.items():

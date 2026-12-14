@@ -106,7 +106,7 @@ def _gate(pipelines_dir, db) -> list[int] | None:
     return [inc["id"] for inc in tested]
 
 
-def _definitions(pipelines_dir) -> dict:
+def definitions(pipelines_dir) -> dict:
     """Pipelines from a folder of YAML files, or from a dbt project."""
     return dbt.load(Path(pipelines_dir)) if (Path(pipelines_dir) / "dbt_project.yml").exists() else registry.load(pipelines_dir)
 
@@ -114,7 +114,7 @@ def _definitions(pipelines_dir) -> dict:
 def _load(pipelines_dir, db, by: str = "registry") -> dict | None:
     """The current pipelines, or None while a file is broken. The worker reports the error every cycle."""
     try:
-        pipelines = _definitions(pipelines_dir)
+        pipelines = definitions(pipelines_dir)
     except (ValueError, OSError, RuntimeError):  # RuntimeError: dbt couldn't compile the project
         return None
     registry.sync_versions(db, pipelines, by)
@@ -225,6 +225,6 @@ def recover_interrupted(pipelines_dir, db) -> None:
         if inc["state"] in ("DEPLOYED", "RECOVERING"):
             patched = db.execute("""SELECT json_extract(f.patch_json, '$.pipeline') FROM approvals a JOIN fixes f ON f.id = a.fix_id
                                     WHERE f.incident_id = ? ORDER BY a.fix_id DESC LIMIT 1""", (inc["id"],)).fetchone()[0]
-            _roll_back(_definitions(pipelines_dir)[patched]["_path"], db, inc["id"], why)
+            _roll_back(definitions(pipelines_dir)[patched]["_path"], db, inc["id"], why)
         else:
             incidents.transition(db, inc["id"], "ESCALATED", {"reason": why})

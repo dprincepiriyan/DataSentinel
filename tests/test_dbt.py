@@ -88,7 +88,7 @@ def _agent_fix(shop):
     return model, revenue, cycle
 
 
-def test_the_agent_fixes_a_dbt_raw_table_in_its_staging_model(shop):
+def test_the_agent_fixes_a_dbt_raw_table_in_its_staging_model(shop, monkeypatch):
     project, con, db = shop
     model, revenue, cycle = _agent_fix(shop)
     briefing = model.seen[0][1]["content"]
@@ -98,9 +98,13 @@ def test_the_agent_fixes_a_dbt_raw_table_in_its_staging_model(shop):
     fix = db.execute("SELECT * FROM fixes WHERE submitted").fetchone()
     assert json.loads(fix["patch_json"])["pipeline"] == "stg_payments" and fix["source"] == "agent"
 
-    from datasentinel import deploy, incidents
+    from fastapi.testclient import TestClient
+    from datasentinel import api, deploy, incidents
     deploy.step(project, con, db, None)
     assert incidents.state(db, 1) == "AWAITING_APPROVAL"  # an agent fix always waits for a person
+    monkeypatch.setattr(api, "DATA", project.parent)  # the approval page shows the model file as it is and as it will be written
+    diff = TestClient(api.app, base_url="http://localhost").get("/api/incidents/1").json()["approval"]["diff"]
+    assert any("{{ ref('raw_payments') }}" in line and line.startswith("+") for line in diff) and any("/ 10000" in line for line in diff)
     db.execute("UPDATE approvals SET decision = 'approved', decided_by = 'Asha'")
     db.commit()
     deploy.step(project, con, db, None)

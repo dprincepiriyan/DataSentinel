@@ -161,7 +161,8 @@ def run_sandbox(ctx, patch: dict) -> dict:
         report = {"passed": False, "error": f"invalid patch: {e}", "pipelines": []}
     else:
         if patched.get("_dbt"):  # the same validated SQL, written back as a dbt model and tested by dbt itself
-            report = dbt.sandbox_run(patched["_project"], ctx.pipelines, ctx.con, ctx.db, ctx.root, dbt.model_sql(patched["transform"], ctx.pipelines))
+            model = dbt.model_sql(patched["transform"], ctx.pipelines)
+            report = {**dbt.sandbox_run(patched["_project"], ctx.pipelines, ctx.con, ctx.db, ctx.root, model), "model_file": model}
         else:
             failed = _latest_run(ctx, ctx.root, "failed")
             report = sandbox.run(patched, ctx.pipelines, ctx.con, ctx.db, failed and failed["batch_path"])
