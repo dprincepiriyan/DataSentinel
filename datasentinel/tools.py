@@ -11,7 +11,7 @@ import yaml
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from . import detector, incidents, lineage, patches, sandbox, store
+from . import dbt, detector, incidents, lineage, patches, sandbox, store
 from .connectors import sql_str
 
 CAUSES = ("schema_change", "source_outage", "bad_values", "volume_anomaly", "transform_error")
@@ -30,7 +30,11 @@ class Context:
     con: object             # warehouse DuckDB connection, only read through copies
     db: object              # platform state (SQLite)
     source: str = "rules"   # who is proposing patches: rules | agent
+    failed: str = ""        # where the incident opened, if not the pipeline to fix (a dbt raw table, fixed in its model)
     _sample_ws: object = field(default=None, repr=False)
+
+    def __post_init__(self):
+        self.failed = self.failed or self.root
 
 
 def _latest_run(ctx, pipeline, status=None):
@@ -53,13 +57,14 @@ def get_incident(ctx) -> dict:
     """The incident, the root pipeline's latest failure and the impact report."""
     inc = ctx.db.execute("SELECT * FROM incidents WHERE id = ?", (ctx.incident_id,)).fetchone()
     breaker = ctx.db.execute("SELECT * FROM breakers WHERE id = ?", (inc["breaker_id"],)).fetchone()
-    run = _latest_run(ctx, ctx.root, "failed")
-    good = _latest_run(ctx, ctx.root, "success")
-    changed = bool(good) and good["version"] != run["version"]
+    run = _latest_run(ctx, ctx.failed, "failed")
+    good = _latest_run(ctx, ctx.failed, "success")
+    changed = bool(good) and good["version"] != run["version"] and not ctx.pipelines[ctx.failed].get("_dbt")
     before = changed and yaml.safe_load(ctx.db.execute(
-        "SELECT yaml FROM pipeline_versions WHERE pipeline = ? AND version = ?", (ctx.root, good["version"])).fetchone()[0])
+        "SELECT yaml FROM pipeline_versions WHERE pipeline = ? AND version = ?", (ctx.failed, good["version"])).fetchone()[0])
     return {
-        "incident_id": inc["id"], "state": inc["state"], "root_pipeline": ctx.root,
+        "incident_id": inc["id"], "state": inc["state"], "root_pipeline": ctx.failed,
+        **({"fix_in": ctx.root} if ctx.root != ctx.failed else {}),  # run_sandbox replaces this pipeline's transform
         "error": run["error"], "rows": run["rows"], "has_batch": bool(run["batch_path"]),
         "failed_checks": _failed_checks(ctx, run["id"]),
         "definition_changed_since_last_good_run": changed,
@@ -134,7 +139,9 @@ def _sample_tables(ctx) -> dict[str, str]:
     p = ctx.pipelines[ctx.root]
     existing = sandbox.existing_tables(ctx.con)
     tables = {t: t for pid in lineage.upstream(ctx.pipelines, ctx.root) if (t := ctx.pipelines[pid]["target"]) in existing}
-    if p["source"]["type"] != "warehouse":
+    if p.get("_dbt"):
+        pass  # dbt keeps no batches, and a staging view always shows live data: there is no last good copy to offer
+    elif p["source"]["type"] != "warehouse":
         for name, status in (("quarantined", "failed"), ("last_good", "success")):
             run = _latest_run(ctx, ctx.root, status)
             if run and run["batch_path"]:
@@ -153,8 +160,11 @@ def run_sandbox(ctx, patch: dict) -> dict:
     except patches.PatchError as e:
         report = {"passed": False, "error": f"invalid patch: {e}", "pipelines": []}
     else:
-        failed = _latest_run(ctx, ctx.root, "failed")
-        report = sandbox.run(patched, ctx.pipelines, ctx.con, ctx.db, failed and failed["batch_path"])
+        if patched.get("_dbt"):  # the same validated SQL, written back as a dbt model and tested by dbt itself
+            report = dbt.sandbox_run(patched["_project"], ctx.pipelines, ctx.con, ctx.db, ctx.root, dbt.model_sql(patched["transform"], ctx.pipelines))
+        else:
+            failed = _latest_run(ctx, ctx.root, "failed")
+            report = sandbox.run(patched, ctx.pipelines, ctx.con, ctx.db, failed and failed["batch_path"])
     attempt = ctx.db.execute("SELECT count(*) FROM fixes WHERE incident_id = ?", (ctx.incident_id,)).fetchone()[0] + 1
     with ctx.db:
         ctx.db.execute(
@@ -209,7 +219,11 @@ def remediate(db, con, pipelines: dict, fixer, source: str, limit: int = -1) -> 
     waiting = [inc for inc in waiting if inc["root_pipeline"] in pipelines]
     for inc in waiting if limit < 0 else waiting[:limit]:
         incidents.transition(db, inc["id"], "REMEDIATING", {"by": source})
-        ctx = Context(inc["id"], inc["root_pipeline"], pipelines, con, db, source)
+        failed = inc["root_pipeline"]
+        models = [pid for pid, p in pipelines.items() if failed in p["depends_on"]]
+        # a broken dbt raw table is fixed in the one model that reads it, the way dbt teams clean raw data
+        root = models[0] if pipelines[failed].get("_dbt") == "seed" and len(models) == 1 else failed
+        ctx = Context(inc["id"], root, pipelines, con, db, source, failed)
         problem = f"{source} fixer stopped without submitting a fix or escalating"
         try:
             fixer(ctx)

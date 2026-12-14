@@ -115,8 +115,10 @@ def _run_sandbox(ctx, transform):
 def _values_changed(ctx, output: dict) -> dict:
     """Columns with few distinct values whose values differ from the last good output: {column: {last_good, your_output}}."""
     # the target table, not the last good input file: a transform may change values on purpose (lower case, say)
-    target = ctx.pipelines[ctx.root]["target"]
-    good = detector.profile(ctx.con, target) if target in sandbox.existing_tables(ctx.con) else {}
+    p = ctx.pipelines[ctx.root]
+    if p.get("_dbt"):  # a staging view shows live data, not a last good copy
+        return {}
+    good = detector.profile(ctx.con, p["target"]) if p["target"] in sandbox.existing_tables(ctx.con) else {}
     return {c: {"last_good": g["values"], "your_output": output[c]["values"]} for c, g in good.items()
             if "values" in g and "values" in output.get(c, {}) and set(g["values"]) != set(output[c]["values"])}
 
@@ -156,8 +158,9 @@ def _briefing(ctx) -> str:
     impact = incident.pop("impact")
     incident["impact"] = {"paused_pipelines": [p["id"] for p in impact["pipelines"]],
                           "columns_at_risk": len(impact["columns_at_risk"]), "owners": impact["owners"]}
-    parts = [f"Incident: {_compact(incident)}", f"Failed pipeline: {_compact(tools.get_pipeline(ctx, ctx.root))}",
-             f"Schema diff: {_compact(tools.get_schema_diff(ctx, ctx.root))}", f"Column profiles: {_compact(tools.get_profiles(ctx))}"]
+    parts = [f"Incident: {_compact(incident)}", f"Failed pipeline: {_compact(tools.get_pipeline(ctx, ctx.failed))}",
+             *([f"Fix goes in (run_sandbox replaces its transform): {_compact(tools.get_pipeline(ctx, ctx.root))}"] if ctx.root != ctx.failed else []),
+             f"Schema diff: {_compact(tools.get_schema_diff(ctx, ctx.failed))}", f"Column profiles: {_compact(tools.get_profiles(ctx))}"]
     return "\n\n".join(parts)
 
 

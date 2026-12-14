@@ -1,5 +1,6 @@
 """Customer B: a real dbt project on Postgres. Needs the Postgres container and dbt (see demo/jaffle_shop/README.md);
 skipped without them. Works in its own schema on a copy of the project, so the demo data is never touched."""
+import json
 import os
 import shutil
 import subprocess
@@ -63,3 +64,28 @@ def test_dbt_misses_amounts_x100_and_datasentinel_holds_the_reports_back(shop):
     assert fixed["passed"] and {e["id"] for e in fixed["pipelines"]} == {"stg_payments", "customers", "orders"}
     assert "amount" in fixed["pipelines"][0]["profile"]
     assert con.execute("SELECT sum(amount) FROM ds_test.orders").fetchone()[0] == revenue  # production untouched
+
+
+def test_the_agent_fixes_a_dbt_raw_table_in_its_staging_model(shop):
+    from datasentinel import agent, incidents, tools
+    from tests.test_phase5 import ScriptedModel, call
+    project, con, db = shop
+    dbt.dbt(project, "build", "--exclude", "resource_type:seed")
+    dbt.onboard(project, con)
+    pipelines = dbt.load(project)
+    registry.sync_versions(db, pipelines)
+    cycle = lambda: runner.run_cycle(pipelines, con, db, None, run=dbt.run_one(project, con, db))  # noqa: E731
+    cycle()
+    psql("UPDATE ds_test.raw_payments SET amount = amount * 100")
+    cycle()
+    incidents.sync(db)
+    fixed = pipelines["stg_payments"]["transform"].replace("amount / 100 as amount", "amount / 10000 as amount")
+    model = ScriptedModel({"tool_calls": [call("run_sandbox", transform=fixed)]},
+                          {"tool_calls": [call("submit_fix", attempt=1, cause="bad_values", confidence=0.9, explanation="cents x100")]})
+    tools.remediate(db, con, pipelines, lambda ctx: agent.fix(ctx, chat=model), "agent")
+    briefing = model.seen[0][1]["content"]
+    assert "Fix goes in" in briefing and "stg_payments" in briefing and "raw_payments" in briefing
+    inc = db.execute("SELECT * FROM incidents").fetchone()
+    assert inc["root_pipeline"] == "raw_payments" and inc["state"] == "TESTED"
+    fix = db.execute("SELECT * FROM fixes WHERE submitted").fetchone()
+    assert json.loads(fix["patch_json"])["pipeline"] == "stg_payments" and fix["source"] == "agent"

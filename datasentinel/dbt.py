@@ -8,13 +8,16 @@ tables loaded by another tool, so they are only checked, never reloaded.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 import duckdb
+import sqlglot
 import yaml
+from sqlglot import exp
 
 from . import detector, lineage, runner, store
 from .connectors import sql_str
@@ -91,9 +94,19 @@ def load(project: Path) -> dict[str, dict]:
             "transform": (n.get("compiled_code") or n["raw_code"]).replace(f'"{n["database"]}".', "") if model else "SELECT * FROM source",
             "contract": {"columns": columns},
             "_yaml": n["raw_code"] if model else n["checksum"]["checksum"], "_path": project / n["original_file_path"], "_dbt": n["resource_type"],
-            "_tests": tests.get(name, set()),
+            "_tests": tests.get(name, set()), "_project": project,
         }
     return pipelines
+
+
+def model_sql(sql: str, pipelines: dict) -> str:
+    """SQL that reads tables by schema.table, as dbt model SQL that reads them with ref(), for the model file."""
+    targets = {p["target"]: pid for pid, p in pipelines.items()}
+    tree = sqlglot.parse_one(sql, read="postgres")
+    for table in list(tree.find_all(exp.Table)):
+        if (pid := targets.get(f"{table.db}.{table.name}")) is not None:
+            table.replace(exp.Table(this=exp.to_identifier(f"__ref_{pid}__"), alias=table.args.get("alias")))
+    return re.sub(r'"?__ref_(\w+?)__"?', r"{{ ref('\1') }}", tree.sql(dialect="postgres", pretty=True))
 
 
 def run_one(project: Path, con, db):
