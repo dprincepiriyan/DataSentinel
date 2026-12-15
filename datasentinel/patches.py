@@ -1,11 +1,14 @@
-"""A patch replaces one pipeline's transform SQL. Patches can come from an LLM, so they are untrusted input."""
+"""A patch replaces the transform SQL of the pipeline to fix and, if needed, of pipelines that depend on it.
+
+{"pipeline": <id>, "transform": <SQL>, "also": {<id>: <SQL>}}, also being optional. It can come from an LLM: untrusted input.
+"""
 import re
 
 import sqlglot
 from sqlglot import TokenType, exp
 from sqlglot.errors import SqlglotError
 
-from . import registry
+from . import lineage, registry
 
 # DuckDB functions that read files, the network or the environment
 BLOCKED_FUNCTIONS = {"getenv", "glob", "query", "query_table", "sniff_csv", "parquet_metadata", "parquet_schema"}
@@ -15,13 +18,25 @@ class PatchError(ValueError):
     pass
 
 
-def validate(patch: dict, root: str, pipelines: dict) -> dict:
-    """Return the patched pipeline definition, or raise PatchError saying what's wrong."""
-    if not isinstance(patch, dict) or set(patch) != {"pipeline", "transform"}:
-        raise PatchError('a patch is {"pipeline": <id>, "transform": <SQL>} and nothing else')
+def changes(patch: dict) -> dict[str, str]:
+    """{pipeline id: its new transform}, the pipeline to fix first."""
+    return {patch["pipeline"]: patch["transform"], **patch.get("also", {})}
+
+
+def validate(patch: dict, root: str, pipelines: dict, failed: str | None = None) -> dict:
+    """Return all pipelines with the patch applied, or raise PatchError saying what's wrong. failed: where the incident opened."""
+    if not isinstance(patch, dict) or not {"pipeline", "transform"} <= set(patch) <= {"pipeline", "transform", "also"}:
+        raise PatchError('a patch is {"pipeline": <id>, "transform": <SQL>}, optionally with "also", and nothing else')
     if patch["pipeline"] != root:
         raise PatchError(f"only the incident's pipeline {root!r} may be patched, not {patch['pipeline']!r}")
-    sql = patch["transform"]
+    if not isinstance(patch.get("also", {}), dict):
+        raise PatchError('also must be {<pipeline id>: <SQL>}')
+    if outside := set(patch.get("also", {})) - set(lineage.chain(pipelines, failed or root, root)) | {root} & set(patch.get("also", {})):
+        raise PatchError(f"also may only change other pipelines downstream of the failure, not {sorted(outside)}")
+    return {**pipelines, **{pid: _validate_one(pid, sql, pipelines) for pid, sql in changes(patch).items()}}
+
+
+def _validate_one(pid: str, sql: str, pipelines: dict) -> dict:
     if not isinstance(sql, str) or not sql.strip():
         raise PatchError("transform must be a non-empty SQL string")
     try:
@@ -32,7 +47,7 @@ def validate(patch: dict, root: str, pipelines: dict) -> dict:
         raise PatchError("transform must be a single SELECT query")
     tree = statements[0]
 
-    p = pipelines[root]
+    p = pipelines[pid]
     allowed = {pipelines[d]["target"] for d in p["depends_on"]} | {cte.alias for cte in tree.find_all(exp.CTE)}
     if p["source"]["type"] != "warehouse":
         allowed.add("source")

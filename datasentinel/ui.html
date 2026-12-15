@@ -129,7 +129,7 @@ function attempt(f) {
   const bad = f.sandbox.pipelines.filter(p => !p.passed).map(p => `${p.id}: ${p.failures.join("; ")}`);
   return el("details", {}, el("summary", {}, `Attempt ${f.attempt} (${f.source}): `, el("span", {className: f.passed ? "ok" : "bad"},
       f.passed ? `passed on ${f.sandbox.pipelines.length} pipelines` : "failed")),
-    ...[f.sandbox.error, ...bad].filter(Boolean).map(t => el("p", {className: "bad"}, t)), el("pre", {tabIndex: 0}, String(f.patch.transform)));
+    ...[f.sandbox.error, ...bad].filter(Boolean).map(t => el("p", {className: "bad"}, t)), ...Object.entries({[f.patch.pipeline]: f.patch.transform, ...f.patch.also}).flatMap(([id, sql]) => [el("p", {className: "muted small"}, id), el("pre", {tabIndex: 0}, String(sql))]));
 }
 function eventLine(e) {
   const d = e.detail || {};
@@ -146,7 +146,7 @@ function drawDetail(i) {
     i.explanation ? el("p", {}, i.explanation) : null,
     approvalForm(i),
     acceptForm(i),
-    ...(i.approval ? section("Proposed change", diff(i.approval.diff)) : []),
+    ...(i.approval ? i.approval.diffs.flatMap(d => section(`Proposed change to ${d.pipeline}`, diff(d.diff))) : []),
     ...section("What failed", el("p", {}, i.reason)),
     ...section("Impact", el("p", {}, `${paused.length} downstream pipelines, ${i.impact.columns_at_risk.length} columns at risk. Owners: ${i.impact.owners.join(", ")}`),
       el("details", {}, el("summary", {}, "Show pipelines"), el("ul", {}, ...paused.map(p => el("li", {}, `${p.id} (${p.criticality}, ${p.owner})`))))),

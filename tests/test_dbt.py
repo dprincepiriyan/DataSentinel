@@ -59,9 +59,9 @@ def test_dbt_misses_amounts_x100_and_datasentinel_holds_the_reports_back(shop):
 
     # the fix belongs in the staging model; the sandbox builds it and everything below, reading the rest from production
     sql = (project / "models/staging/stg_payments.sql").read_text()
-    as_is = dbt.sandbox_run(project, pipelines, con, db, "stg_payments", sql)
+    as_is = dbt.sandbox_run(project, pipelines, con, db, "raw_payments", {"stg_payments": sql})
     assert not as_is["passed"] and "mean:amount" in as_is["pipelines"][0]["failures"][0]
-    fixed = dbt.sandbox_run(project, pipelines, con, db, "stg_payments", sql.replace("amount / 100 as amount", "amount / 10000 as amount"))
+    fixed = dbt.sandbox_run(project, pipelines, con, db, "raw_payments", {"stg_payments": sql.replace("amount / 100 as amount", "amount / 10000 as amount")})
     assert fixed["passed"] and {e["id"] for e in fixed["pipelines"]} == {"stg_payments", "customers", "orders"}
     assert "amount" in fixed["pipelines"][0]["profile"]
     assert con.execute("SELECT sum(amount) FROM ds_test.orders").fetchone()[0] == revenue  # production untouched
@@ -104,7 +104,9 @@ def test_the_agent_fixes_a_dbt_raw_table_in_its_staging_model(shop, monkeypatch)
     deploy.step(project, con, db, None)
     assert incidents.state(db, 1) == "AWAITING_APPROVAL"  # an agent fix always waits for a person
     monkeypatch.setattr(api, "DATA", project.parent)  # the approval page shows the model file as it is and as it will be written
-    diff = TestClient(api.app, base_url="http://localhost").get("/api/incidents/1").json()["approval"]["diff"]
+    (model_diff,) = TestClient(api.app, base_url="http://localhost").get("/api/incidents/1").json()["approval"]["diffs"]
+    diff = model_diff["diff"]
+    assert model_diff["pipeline"] == "stg_payments" and any(line.startswith("-") and "amount / 100 as amount" in line for line in diff)  # the real "before"
     assert any("{{ ref('raw_payments') }}" in line and line.startswith("+") for line in diff) and any("/ 10000" in line for line in diff)
     db.execute("UPDATE approvals SET decision = 'approved', decided_by = 'Asha'")
     db.commit()
@@ -155,3 +157,41 @@ def test_the_rules_map_a_renamed_raw_column_back_in_the_staging_model(shop):
     assert incidents.state(db, 1) == "RESOLVED"
     assert '"total_amount" AS "amount"' in (project / "models/staging/stg_payments.sql").read_text()
     assert con.execute("SELECT sum(amount) FROM ds_test.orders").fetchone()[0] == revenue
+
+
+def test_a_raw_table_read_by_two_models_is_fixed_in_both(shop):
+    from datasentinel import deploy, incidents, rules_fixer, tools
+    project, con, db = shop
+    (project / "models/payment_totals.sql").write_text(
+        "{{ config(materialized='table') }}\nselect payment_method, sum(amount) / 100 as total from {{ ref('raw_payments') }} group by 1\n")
+    dbt.dbt(project, "build", "--exclude", "resource_type:seed")
+    dbt.onboard(project, con)
+    pipelines = dbt.load(project)
+    registry.sync_versions(db, pipelines)
+    cycle = lambda: runner.run_cycle(pipelines, con, db, None, run=dbt.run_one(project, con, db))  # noqa: E731
+    cycle()
+    totals = con.execute("SELECT * FROM ds_test.payment_totals ORDER BY payment_method").fetchall()
+    psql("ALTER TABLE ds_test.raw_payments RENAME COLUMN amount TO total_amount")
+    cycle()
+    incidents.sync(db)
+    tools.remediate(db, con, pipelines, rules_fixer.fix, "rules")
+    patch = json.loads(db.execute("SELECT patch_json FROM fixes WHERE submitted").fetchone()[0])
+    assert {patch["pipeline"], *patch["also"]} == {"stg_payments", "payment_totals"}
+    deploy.step(project, con, db, None)
+    db.execute("UPDATE approvals SET decision = 'approved', decided_by = 'Asha' WHERE decision IS NULL")
+    db.commit()
+    deploy.step(project, con, db, None)
+    assert incidents.state(db, 1) == "RESOLVED", db.execute("SELECT detail_json FROM incident_events ORDER BY rowid DESC").fetchone()[0]
+    assert con.execute("SELECT * FROM ds_test.payment_totals ORDER BY payment_method").fetchall() == totals
+    assert "materialized='table'" in (project / "models/payment_totals.sql").read_text()  # the customer's settings survive
+
+
+def test_rewriting_a_model_keeps_its_config_and_refuses_incremental_ones():
+    from datasentinel import patches
+    file = "{{ config(\n  materialized='table',\n  tags=['a (b)']) }}\nselect * from {{ ref('raw') }}\n"
+    pipelines = {"raw": {"target": "s.raw"}, "m": {"target": "s.m", "_yaml": file}}
+    new = dbt.model_sql("select a from s.raw", pipelines, "m")
+    assert new.startswith("{{ config(\n  materialized='table',\n  tags=['a (b)']) }}\n") and "{{ ref('raw') }}" in new
+    pipelines["m"]["_yaml"] = "select * from {{ ref('raw') }} {% if is_incremental() %} where a > 1 {% endif %}"
+    with pytest.raises(patches.PatchError, match="incremental"):
+        dbt.model_sql("select a from s.raw", pipelines, "m")

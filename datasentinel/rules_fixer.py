@@ -67,9 +67,11 @@ def fix(ctx, then=None) -> None:
         (then or tools.escalate)(ctx, f"no replacement found for {', '.join(unmapped)}: {incident['error']}", cause)
         return
     sql = "SELECT " + ",\n       ".join(f"{e} AS {ident(c)}" for c, e in exprs.items()) + "\nFROM source"
-    if ctx.root != ctx.failed:  # dbt: keep the staging model as it is, reading the raw table through this mapping
-        sql = dbt.shim(ctx.pipelines[ctx.root]["transform"], p["target"], sql.replace("FROM source", f"FROM {p['target']}"))
     patch = {"pipeline": ctx.root, "transform": sql}
+    if ctx.root != ctx.failed:  # dbt: keep the models as they are, each reading the raw table through this mapping
+        mapping = sql.replace("FROM source", f"FROM {p['target']}")
+        shims = {pid: dbt.shim(m["transform"], p["target"], mapping) for pid, m in ctx.pipelines.items() if ctx.failed in m["depends_on"]}
+        patch = {"pipeline": ctx.root, "transform": shims.pop(ctx.root), **({"also": shims} if shims else {})}
     report = tools.run_sandbox(ctx, patch)
     if not report["passed"]:
         first = next((e for e in report["pipelines"] if not e["passed"]), {"id": ctx.root, "failures": [report["error"]]})

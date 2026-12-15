@@ -56,7 +56,8 @@ def test_api_change_goes_from_detection_to_resolved_through_the_ui(env, ui):
     remediate(env)
     detail = ui.get("/api/incidents/1").json()
     assert detail["state"] == "AWAITING_APPROVAL" and "high-criticality" in detail["approval"]["reasons"][0]
-    assert "-SELECT * FROM source" in detail["approval"]["diff"] and any('"order"."id"' in line for line in detail["approval"]["diff"])
+    (change,) = detail["approval"]["diffs"]
+    assert change["pipeline"] == "raw_orders" and "-SELECT * FROM source" in change["diff"] and any('"order"."id"' in line for line in change["diff"])
     assert step(env) == []  # nothing deploys without a decision
 
     assert decide(ui).status_code == 200
@@ -340,3 +341,70 @@ def test_a_failed_acceptance_brings_the_drift_checks_back(env, ui):
     assert ui.get("/api/incidents/1").json()["acceptance"]["result"].startswith("still failing")
     assert db.execute("SELECT count(*) FROM drift_resets").fetchone()[0] == 0  # drift checks stay on for the whole chain
     assert db.execute("SELECT state FROM incidents WHERE id = 1").fetchone()[0] == "ESCALATED"
+
+
+def two_pipeline_fix(env):
+    """One fix that changes raw_payments and stg_payments, tested and waiting for approval. Returns both files as they were."""
+    path, db, con = env
+    cycle(env)
+    mock_sources.broken.add("rename_field")
+    cycle(env)
+    incidents.sync(db)
+    pipelines = registry.load(path / "pipelines")
+    patch = {"pipeline": "raw_payments", "transform": "SELECT * EXCLUDE (total_amount), total_amount AS amount FROM source",
+             "also": {"stg_payments": pipelines["stg_payments"]["transform"].replace("CAST(amount AS DOUBLE)", "round(CAST(amount AS DOUBLE), 2)")}}
+
+    def fixer(ctx):
+        assert tools.run_sandbox(ctx, patch)["passed"]
+        tools.submit_fix(ctx, patch, "schema_change", 0.95, "both")
+    tools.remediate(db, con, pipelines, fixer, "rules")
+    step(env)
+    return {pid: (path / "pipelines" / f"{pid}.yaml").read_text() for pid in ("raw_payments", "stg_payments")}
+
+
+def test_one_fix_changes_several_pipelines(env, ui):
+    before = two_pipeline_fix(env)
+    path, db, con = env
+    approval = ui.get("/api/incidents/1").json()["approval"]
+    assert [d["pipeline"] for d in approval["diffs"]] == ["raw_payments", "stg_payments"]
+    assert any("round(" in line and line.startswith("+") for line in approval["diffs"][1]["diff"])
+    assert "changes 2 pipelines: raw_payments, stg_payments" in approval["reasons"]  # so it always needs a person
+    decide(ui)
+    step(env)
+    assert states(db)[-1] == "RESOLVED" and set(cycle(env).values()) == {"success"}
+    for pid, text in before.items():
+        assert (path / "pipelines" / f"{pid}.yaml").read_text() != text
+        assert "approved by Asha" in db.execute("SELECT created_by FROM pipeline_versions WHERE pipeline = ? AND active", (pid,)).fetchone()[0]
+
+
+def test_several_pipelines_roll_back_together(env, ui, monkeypatch):
+    before = two_pipeline_fix(env)
+    path, db, con = env
+    decide(ui)
+    real = runner.run_pipeline
+    monkeypatch.setattr(runner, "run_pipeline", lambda p, *a, **kw: (0, "failed", "boom", None) if p["id"] == "stg_payments" else real(p, *a, **kw))
+    step(env)
+    assert states(db)[-2:] == ["ROLLED_BACK", "ESCALATED"]
+    assert {pid: (path / "pipelines" / f"{pid}.yaml").read_text() for pid in before} == before
+    assert dict(map(tuple, db.execute("SELECT pipeline, version FROM pipeline_versions WHERE active AND pipeline IN ('raw_payments', 'stg_payments')"))) \
+        == {"raw_payments": 1, "stg_payments": 1}
+
+
+def test_a_several_pipeline_fix_goes_stale_if_any_of_them_is_edited(env, ui):
+    two_pipeline_fix(env)
+    path, db, con = env
+    file = path / "pipelines" / "stg_payments.yaml"
+    file.write_text(file.read_text() + "# edited by hand\n")
+    decide(ui)
+    step(env)
+    assert states(db)[-1] == "ESCALATED" and "stg_payments was edited" in db.execute("SELECT detail_json FROM incident_events ORDER BY rowid DESC").fetchone()[0]
+    assert file.read_text().endswith("# edited by hand\n")  # and their edit is untouched
+
+
+@pytest.mark.parametrize("also", [{"raw_orders": "SELECT * FROM source"}, {"stg_orders": "SELECT 1 AS x"}, {"raw_payments": "SELECT * FROM source"},
+                                  {"nope": "SELECT 1 AS x"}, "stg_payments", {"stg_payments": "SELECT * FROM staging.orders"}])
+def test_a_fix_cannot_reach_outside_the_failure(env, also):
+    from datasentinel import patches
+    pipelines = registry.load(env[0] / "pipelines")
+    with pytest.raises(patches.PatchError):
+        patches.validate({"pipeline": "raw_payments", "transform": "SELECT * FROM source", "also": also}, "raw_payments", pipelines)

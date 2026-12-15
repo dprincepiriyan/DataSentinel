@@ -60,6 +60,12 @@ def open_breakers(db) -> dict[str, int]:
     return {r["root_pipeline"]: r["id"] for r in db.execute("SELECT id, root_pipeline FROM breakers WHERE closed_at IS NULL")}
 
 
+def blocked(pipelines: dict, db, own: set[str]) -> set[str]:
+    """Pipelines held back by open breakers other than own: that incident's recovery runs them."""
+    others = open_breakers(db).keys() & pipelines.keys() - own
+    return others | {pid for other in others for pid in lineage.downstream(pipelines, other)}
+
+
 def run_cycle(pipelines: dict, con, db, landing_dir: Path | None, run=None) -> dict[str, str]:
     """Run every pipeline once.
 

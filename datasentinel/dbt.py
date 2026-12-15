@@ -19,7 +19,7 @@ import sqlglot
 import yaml
 from sqlglot import exp
 
-from . import detector, lineage, runner, store
+from . import detector, lineage, patches, runner, store
 from .connectors import sql_str
 
 DBT = os.environ.get("DATASENTINEL_DBT", "dbt")
@@ -100,14 +100,18 @@ def load(project: Path) -> dict[str, dict]:
     return pipelines
 
 
-def model_sql(sql: str, pipelines: dict) -> str:
-    """SQL that reads tables by schema.table, as dbt model SQL that reads them with ref(), for the model file."""
+def model_sql(sql: str, pipelines: dict, model: str) -> str:
+    """SQL that reads tables by schema.table, as the model's new file: reading them with ref(), with its config blocks kept."""
+    current = pipelines[model]["_yaml"]
+    if "is_incremental" in current:  # what it does only exists as a template; compiled SQL has lost half of it
+        raise patches.PatchError(f"{model} is an incremental model, so rewriting it from its compiled SQL would lose logic: escalate")
+    config = "".join(f"{block}\n\n" for block in re.findall(r"\{\{\s*config\(.*?\)\s*\}\}", current, re.DOTALL))
     targets = {p["target"]: pid for pid, p in pipelines.items()}
     tree = sqlglot.parse_one(sql, read="postgres")
     for table in list(tree.find_all(exp.Table)):
         if (pid := targets.get(f"{table.db}.{table.name}")) is not None:
             table.replace(exp.Table(this=exp.to_identifier(f"__ref_{pid}__"), alias=table.args.get("alias")))
-    return re.sub(r'"?__ref_(\w+?)__"?', r"{{ ref('\1') }}", tree.sql(dialect="postgres", pretty=True))
+    return config + re.sub(r'"?__ref_(\w+?)__"?', r"{{ ref('\1') }}", tree.sql(dialect="postgres", pretty=True))
 
 
 def accept_shape(pipelines: dict, con, db, raw: str, incident_id: int, after_run: int) -> dict:
@@ -170,26 +174,32 @@ def run_one(project: Path, con, db):
     return run
 
 
-def sandbox_run(project: Path, pipelines: dict, con, db, model: str, sql: str) -> dict:
-    """Test new SQL for one dbt model, in the shape sandbox.run reports.
+def sandbox_run(project: Path, pipelines: dict, con, db, failed: str, files: dict[str, str]) -> dict:
+    """Test new model files {model: SQL}, the one to fix first, in the shape sandbox.run reports.
 
-    dbt builds the model and everything downstream into the profile's sandbox target, reading everything else from
+    failed: where the incident opened. dbt builds the changed models and everything the failure reaches into the profile's sandbox target, reading everything else from
     production (--defer); then DataSentinel checks each sandbox table against that pipeline's production history.
     """
+    model = next(iter(files))
+    held_back = runner.blocked(pipelines, db, {failed, model})
+    if untested := sorted(held_back & files.keys()):
+        return {"passed": False, "error": f"{', '.join(untested)} waits for another open incident, so it can't be tested yet", "pipelines": []}
+    chain = [pid for pid in lineage.chain(pipelines, failed, model) if pid not in held_back]
     with tempfile.TemporaryDirectory() as tmp:
         copy, state = Path(tmp) / "project", Path(tmp) / "state"
         shutil.copytree(project, copy, ignore=shutil.ignore_patterns("target", "logs"))
         state.mkdir()
         shutil.copy(project / "target" / "manifest.json", state)  # production, as load() last compiled it
-        (copy / pipelines[model]["_path"].relative_to(project)).write_text(sql)
+        for pid, sql in files.items():
+            (copy / pipelines[pid]["_path"].relative_to(project)).write_text(sql)
         try:
-            results = dbt(copy, "build", "--select", f"{model}+", "--exclude", "resource_type:seed", "--target", "sandbox",
+            results = dbt(copy, "build", "--select", *chain, "--exclude", "resource_type:seed", "--target", "sandbox",
                           "--defer", "--state", str(state))
         except RuntimeError as e:  # the SQL doesn't even compile
             return {"passed": False, "error": str(e), "pipelines": []}
     con.execute("CALL postgres_clear_cache()")  # the sandbox tables were just created
     report = {"passed": True, "error": None, "pipelines": []}
-    for pid in [model, *lineage.downstream(pipelines, model)]:
+    for pid in chain:
         p = pipelines[pid]
         node = next((r for r in results["results"] if r["unique_id"].split(".")[-1] == pid and r["unique_id"].startswith("model.")), None)
         entry = {"id": pid, "passed": False, "rows": None, "failures": []}

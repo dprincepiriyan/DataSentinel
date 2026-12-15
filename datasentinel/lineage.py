@@ -24,6 +24,12 @@ def downstream(pipelines: dict, root: str) -> list[str]:
     return [pid for pid in registry.order(pipelines) if pid in seen]
 
 
+def chain(pipelines: dict, failed: str, root: str) -> list[str]:
+    """What a fix in root has to get right, upstream first: root and everything below it, or, when the incident opened
+    in a table root only reads (a dbt raw table), everything below that table, its other readers included."""
+    return downstream(pipelines, failed) if failed != root else [root, *downstream(pipelines, root)]
+
+
 def upstream(pipelines: dict, root: str) -> list[str]:
     """Every pipeline root depends on, directly or not, upstream first."""
     seen, stack = set(), [root]

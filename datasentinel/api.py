@@ -17,7 +17,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, StringConstraints
 
-from . import detector, store
+from . import detector, patches, store
 
 DATA = Path(os.environ.get("DATASENTINEL_DATA", "data"))
 
@@ -59,16 +59,19 @@ def incident(incident_id: int) -> dict:
             raise HTTPException(404, f"no incident {incident_id}")
         fixes = _rows(db.execute("SELECT * FROM fixes WHERE incident_id = ? ORDER BY attempt", (incident_id,)))
         approval = next(iter(_rows(db.execute(
-            """SELECT a.*, v.yaml FROM approvals a JOIN fixes f ON f.id = a.fix_id
-               JOIN pipeline_versions v ON v.pipeline = ? AND v.version = a.base_version
-               WHERE f.incident_id = ? ORDER BY a.fix_id DESC LIMIT 1""", (found[0]["root_pipeline"], incident_id)))), None)
+            "SELECT a.* FROM approvals a JOIN fixes f ON f.id = a.fix_id WHERE f.incident_id = ? ORDER BY a.fix_id DESC LIMIT 1", (incident_id,)))), None)
         if approval:
             fix = next(f for f in fixes if f["id"] == approval["fix_id"])
-            if "model_file" in fix["sandbox"]:  # dbt: the model file as it is, and as the deploy will write it
-                old, new = approval.pop("yaml"), fix["sandbox"]["model_file"]
-            else:
-                old, new = yaml.safe_load(approval.pop("yaml")).get("transform", "SELECT * FROM source"), fix["patch"]["transform"]
-            approval["diff"] = list(difflib.unified_diff(old.splitlines(), new.splitlines(), "current", "proposed", lineterm=""))
+            approval["diffs"] = []
+            for pid, new in patches.changes(fix["patch"]).items():
+                version = approval["base_version"] if pid == fix["patch"]["pipeline"] else fix["sandbox"]["versions"][pid]
+                old = db.execute("SELECT yaml FROM pipeline_versions WHERE pipeline = ? AND version = ?", (pid, version)).fetchone()[0]
+                if files := fix["sandbox"].get("model_files"):  # dbt: the model file as it is, and as the deploy will write it
+                    new = files[pid]
+                else:
+                    old = yaml.safe_load(old).get("transform", "SELECT * FROM source")
+                approval["diffs"].append({"pipeline": pid, "diff": list(difflib.unified_diff(
+                    old.splitlines(), new.splitlines(), "current", "proposed", lineterm=""))})
         failed = [r[0] for r in db.execute("SELECT check_name FROM check_results c JOIN breakers b ON b.run_id = c.run_id WHERE b.id = ? AND NOT c.passed",
                                            (found[0]["breaker_id"],))]
         return {

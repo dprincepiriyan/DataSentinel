@@ -27,7 +27,9 @@ If it fails, even in a downstream pipeline, your output is still wrong: read the
 4. As soon as an attempt passes, use the submit_fix tool with that attempt number. If it cannot be fixed, use the escalate tool.
 
 Rules:
-- Only the failed pipeline's transform can change. The contract cannot change: make the data fit the contract.
+- Fix the failed pipeline itself whenever that is enough. Only if its data is right and a downstream pipeline's own SQL can't \
+handle it, or the briefing lists other readers of the broken table, change those pipelines in the same run_sandbox call with `also`. \
+The contract cannot change: make the data fit the contract.
 - If the schema diff has `convert`, it is the exact SQL that turns a date sent as a number back into the contract's type: use it.
 - A raw pipeline reads its landed batch as `source`. Nested JSON objects are STRUCTs: use source."order"."id".
 - A warehouse pipeline may only read the tables it already reads.
@@ -55,7 +57,9 @@ TOOLS = [
     _fn("query_sample", f"Run one read-only DuckDB SELECT on copies of the data. At most {tools.SAMPLE_LIMIT} rows come back.",
         {"sql": {"type": "string"}}, ["sql"]),
     _fn("run_sandbox", "Test a new transform SQL for the failed pipeline, plus everything downstream, on copies of the data.",
-        {"transform": {"type": "string", "description": "the complete new SELECT"}}, ["transform"]),
+        {"transform": {"type": "string", "description": "the complete new SELECT"},
+         "also": {"type": "object", "additionalProperties": {"type": "string"},
+                  "description": "only if other downstream pipelines must change too: {pipeline id: its complete new SELECT}"}}, ["transform"]),
     _fn("submit_fix", "Finish with a fix that passed run_sandbox.",
         {"attempt": {"type": "integer", "description": "the passing run_sandbox attempt number"},
          "cause": {"type": "string", "enum": list(tools.CAUSES)},
@@ -91,10 +95,10 @@ def _exhausted(ctx) -> bool:
     return runs >= MAX_SANDBOX_RUNS and not passed
 
 
-def _run_sandbox(ctx, transform):
+def _run_sandbox(ctx, transform, also=None):
     if _runs(ctx)[0] >= MAX_SANDBOX_RUNS:
         raise tools.ToolError(f"sandbox budget of {MAX_SANDBOX_RUNS} runs used up: submit a passing attempt or escalate")
-    report = tools.run_sandbox(ctx, {"pipeline": ctx.root, "transform": transform})
+    report = tools.run_sandbox(ctx, {"pipeline": ctx.root, "transform": transform, **({"also": also} if also else {})})
     attempt, tested = report["attempt"], report["pipelines"]
     if report["passed"]:
         return {"attempt": attempt, "passed": True, "pipelines_tested": len(tested), "next": f"call submit_fix with attempt {attempt}"}
@@ -160,7 +164,9 @@ def _briefing(ctx) -> str:
     incident["impact"] = {"paused_pipelines": [p["id"] for p in impact["pipelines"]],
                           "columns_at_risk": len(impact["columns_at_risk"]), "owners": impact["owners"]}
     parts = [f"Incident: {_compact(incident)}", f"Failed pipeline: {_compact(tools.get_pipeline(ctx, ctx.failed))}",
-             *([f"Fix goes in (run_sandbox replaces its transform): {_compact(tools.get_pipeline(ctx, ctx.root))}"] if ctx.root != ctx.failed else []),
+             *([f"Fix goes in (run_sandbox replaces its transform; write Postgres SQL): {_compact(tools.get_pipeline(ctx, ctx.root))}"] if ctx.root != ctx.failed else []),
+             *(f"Also reads the broken table, so it needs its own change in `also`: {_compact(tools.get_pipeline(ctx, pid))}"
+               for pid, p in ctx.pipelines.items() if ctx.root != ctx.failed and pid != ctx.root and ctx.failed in p["depends_on"]),
              f"Schema diff: {_compact(tools.get_schema_diff(ctx, ctx.failed))}", f"Column profiles: {_compact(tools.get_profiles(ctx))}"]
     return "\n\n".join(parts)
 

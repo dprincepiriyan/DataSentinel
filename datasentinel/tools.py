@@ -162,19 +162,27 @@ def _sample_tables(ctx) -> dict[str, str]:
     return tables
 
 
-def run_sandbox(ctx, patch: dict) -> dict:
-    """Validate the patch, then run it and everything downstream on copies. Every attempt is recorded."""
+def try_patch(patch: dict, root: str, failed: str, pipelines: dict, con, db) -> dict:
+    """Validate a patch, then test all its changes together with everything downstream, on copies of the latest failed data."""
+    is_dbt = pipelines[root].get("_dbt")
     try:
-        patched = patches.validate(patch, ctx.root, ctx.pipelines)
+        patched = patches.validate(patch, root, pipelines, failed)
+        changed = patches.changes(patch)
+        files = {pid: dbt.model_sql(sql, pipelines, pid) for pid, sql in changed.items()} if is_dbt else {}
     except patches.PatchError as e:
-        report = {"passed": False, "error": f"invalid patch: {e}", "pipelines": []}
+        return {"passed": False, "error": f"invalid patch: {e}", "pipelines": []}
+    if is_dbt:  # the same validated SQL, written back as dbt models and tested by dbt itself
+        report = {**dbt.sandbox_run(pipelines[root]["_project"], patched, con, db, failed, files), "model_files": files}
     else:
-        if patched.get("_dbt"):  # the same validated SQL, written back as a dbt model and tested by dbt itself
-            model = dbt.model_sql(patched["transform"], ctx.pipelines)
-            report = {**dbt.sandbox_run(patched["_project"], ctx.pipelines, ctx.con, ctx.db, ctx.root, model), "model_file": model}
-        else:
-            failed = _latest_run(ctx, ctx.root, "failed")
-            report = sandbox.run(patched, ctx.pipelines, ctx.con, ctx.db, failed and failed["batch_path"])
+        run = db.execute("SELECT batch_path FROM runs WHERE pipeline = ? AND status = 'failed' ORDER BY id DESC LIMIT 1", (root,)).fetchone()
+        report = sandbox.run(list(changed), patched, con, db, run and run["batch_path"])
+    versions = dict(map(tuple, db.execute("SELECT pipeline, version FROM pipeline_versions WHERE active")))
+    return {**report, "versions": {pid: versions[pid] for pid in changed}}  # what it was tested on, and the rollback point
+
+
+def run_sandbox(ctx, patch: dict) -> dict:
+    """Test a patch (see try_patch). Every attempt is recorded."""
+    report = try_patch(patch, ctx.root, ctx.failed, ctx.pipelines, ctx.con, ctx.db)
     attempt = ctx.db.execute("SELECT count(*) FROM fixes WHERE incident_id = ?", (ctx.incident_id,)).fetchone()[0] + 1
     with ctx.db:
         ctx.db.execute(
@@ -231,8 +239,8 @@ def remediate(db, con, pipelines: dict, fixer, source: str, limit: int = -1) -> 
         incidents.transition(db, inc["id"], "REMEDIATING", {"by": source})
         failed = inc["root_pipeline"]
         models = [pid for pid, p in pipelines.items() if failed in p["depends_on"]]
-        # a broken dbt raw table is fixed in the one model that reads it, the way dbt teams clean raw data
-        root = models[0] if pipelines[failed].get("_dbt") == "seed" and len(models) == 1 else failed
+        # a broken dbt raw table is fixed in the models that read it, the way dbt teams clean raw data
+        root = models[0] if pipelines[failed].get("_dbt") == "seed" and models else failed
         ctx = Context(inc["id"], root, pipelines, con, db, source, failed)
         problem = f"{source} fixer stopped without submitting a fix or escalating"
         try:
