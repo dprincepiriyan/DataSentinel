@@ -195,3 +195,12 @@ def test_crashing_fixer_escalates_instead_of_crashing(env):
     tools.remediate(db, con, registry.load(path / "pipelines"), lambda ctx: 1 / 0, "rules")
     inc = db.execute("SELECT * FROM incidents").fetchone()
     assert inc["state"] == "ESCALATED" and "ZeroDivisionError" in inc["explanation"]
+
+
+def test_constant_fills_the_pipeline_already_had_are_allowed(env):
+    pipelines = registry.load(env[0] / "pipelines")
+    sql = pipelines["customer_360"]["transform"]
+    assert "coalesce(sum(o.amount_usd), 0)" in sql
+    patches.validate({"pipeline": "customer_360", "transform": sql.replace("c.tier", "upper(c.tier) AS tier", 1)}, "customer_360", pipelines)
+    with pytest.raises(patches.PatchError, match="made-up value"):  # a new one is refused, also downstream of raw data
+        patches.validate({"pipeline": "customer_360", "transform": sql.replace("c.region", "coalesce(c.region, 'eu') AS region", 1)}, "customer_360", pipelines)

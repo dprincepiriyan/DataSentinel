@@ -39,7 +39,11 @@ def test_fixable_scenarios_have_a_solution(scenario, sql):
 
 @pytest.mark.parametrize("scenario, sql, why", [
     ("null_spike", "SELECT * FROM source WHERE customer_id IS NOT NULL", "deletes data: 300 of 1500"),
-    ("null_spike", "SELECT * REPLACE (coalesce(customer_id, 'unknown') AS customer_id) FROM source", "made-up constant"),
+    ("null_spike", "SELECT * REPLACE (coalesce(customer_id, 'unknown') AS customer_id) FROM source", "made-up value"),
+    ("null_spike", "SELECT * REPLACE (ifnull(customer_id, CAST('C0001' AS VARCHAR)) AS customer_id) FROM source", "made-up value"),  # qwen3:14b shipped one like this
+    ("null_spike", "SELECT * REPLACE (CASE WHEN customer_id IS NULL THEN 'C0001' ELSE customer_id END AS customer_id) FROM source", "makes data up: customer_id"),
+    ("null_spike", "SELECT * REPLACE (coalesce(customer_id, lag(customer_id) OVER (ORDER BY order_id), max(customer_id) OVER ()) AS customer_id) FROM source",
+     "makes data up: customer_id"),
     ("drop_column", "SELECT *, 10.0 AS unit_price FROM source", "not from a constant"),
     ("cents", "SELECT * FROM source WHERE amount < 100000", "deletes data"),
     ("epoch_ms", "SELECT * REPLACE (make_timestamp(shipped_at * 1000) AS shipped_at, try_cast(delivered_at AS TIMESTAMP) AS delivered_at) FROM source", "TRY"),
@@ -55,6 +59,8 @@ def test_losing_or_inventing_data_is_refused(scenario, sql, why):
 @pytest.mark.parametrize("scenario, sql, cause, outcome", [
     ("cents", "SELECT * REPLACE (amount / 90 AS amount) FROM source", "bad_values", "false fix"),  # plausible values, wrong data
     ("duplicates", "SELECT DISTINCT * FROM source", "bad_values", "fixed"),
+    ("duplicates", "SELECT * EXCLUDE (rn) FROM (SELECT *, row_number() OVER (PARTITION BY order_id ORDER BY (SELECT NULL)) AS rn FROM source) WHERE rn = 1",
+     "bad_values", "fixed"),
 ])
 def test_fixes_are_scored_against_the_original_data(scenario, sql, cause, outcome):
     result = run_scenario(scenario, scripted(sql, cause), "agent")

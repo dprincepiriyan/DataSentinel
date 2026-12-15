@@ -36,6 +36,11 @@ def validate(patch: dict, root: str, pipelines: dict, failed: str | None = None)
     return {**pipelines, **{pid: _validate_one(pid, sql, pipelines) for pid, sql in changes(patch).items()}}
 
 
+def _constant_fills(tree) -> set[str]:
+    """Every COALESCE or IFNULL that can fall back on a value that doesn't come from the data, however it is written."""
+    return {c.sql("duckdb") for c in tree.find_all(exp.Coalesce) if any(not e.find(exp.Column) for e in [c.this, *c.expressions])}
+
+
 def _validate_one(pid: str, sql: str, pipelines: dict) -> dict:
     if not isinstance(sql, str) or not sql.strip():
         raise PatchError("transform must be a non-empty SQL string")
@@ -59,12 +64,13 @@ def _validate_one(pid: str, sql: str, pipelines: dict) -> dict:
         name = (func.name if isinstance(func, exp.Anonymous) else func.sql_name()).lower()
         if name in BLOCKED_FUNCTIONS or name.startswith("read_"):
             raise PatchError(f"function {name} is not allowed")
+    if made_up := _constant_fills(tree) - _constant_fills(sqlglot.parse_one(p["transform"], read="duckdb")):  # the current SQL's own are fine
+        raise PatchError(f"may not fill missing values with a made-up value ({sorted(made_up)[0]}); if the data is missing, escalate")
     if p["source"]["type"] != "warehouse":  # raw data is the record of what happened: a fix may reshape it, never make it up
         if any(re.match(r"try(_|\b)", t.text, re.I) for t in sqlglot.tokenize(sql, read="duckdb") if t.token_type != TokenType.STRING):
             raise PatchError("may not use TRY_CAST or other TRY functions: they silently empty values they can't convert; use CAST or strptime")
-        if any(isinstance(e, exp.Literal) for c in tree.find_all(exp.Coalesce) for e in [c.this, *c.expressions]):
-            raise PatchError("may not fill missing values with a made-up constant; if the data is missing, escalate")
-        if any(not e.is_star and not e.find(exp.Column) for s in tree.find_all(exp.Select) for e in s.expressions):
+        # ORDER BY (SELECT NULL) only says "any order": it is not an output
+        if any(not e.is_star and not e.find(exp.Column) for s in tree.find_all(exp.Select) if not s.find_ancestor(exp.Ordered) for e in s.expressions):
             raise PatchError("every output column must come from the source, not from a constant; if the data is missing, escalate")
     try:
         registry.check_reads(sql, p, pipelines)

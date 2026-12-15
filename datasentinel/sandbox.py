@@ -106,6 +106,12 @@ def _run_one(ws, db, p: dict, entry: dict, is_root: bool) -> None:
             before = detector.profile(ws, "source")
             entry["failures"] += [f"empties data: {col} has {new} empty values, the source has {old}" for col, now in entry["profile"].items()
                                   if col in before and (new := now.get("nulls", 0)) > (old := before[col].get("nulls", 0))]
+            # and the other way round, whatever SQL did it; exact duplicates may go, so count each source record once
+            for col, (_, ref) in detector.fields(ws, "source").items():
+                missing = ws.execute(f"SELECT count(*) FROM (SELECT DISTINCT * FROM source) WHERE {ref} IS NULL").fetchone()[0] if before[col].get("nulls") else 0
+                if (now := entry["profile"].get(col)) and now.get("nulls", 0) < missing:
+                    entry["failures"].append(f"makes data up: {col} is empty in {missing} source records but in only {now.get('nulls', 0)} of the output;"
+                                             " if the data is missing, escalate")
     if not entry["failures"]:
         ws.execute(f"CREATE SCHEMA IF NOT EXISTS {p['target'].split('.')[0]}")
         ws.execute(f"CREATE OR REPLACE TABLE {p['target']} AS SELECT * FROM _output")

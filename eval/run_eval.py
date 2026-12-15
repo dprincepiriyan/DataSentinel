@@ -170,7 +170,7 @@ def spread(results: list[dict]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="run_eval")
     parser.add_argument("--fixer", choices=["agent", "rules", "hybrid"], required=True)
-    parser.add_argument("--only", nargs="+", choices=[*SCENARIOS, *HELD_OUT], metavar="SCENARIO")
+    parser.add_argument("--only", nargs="+", metavar="SCENARIO", help="these scenarios; with --generated, the kinds of break to run")
     parser.add_argument("--held-out", action="store_true", help="run the held-out scenarios instead of the 12 development ones")
     parser.add_argument("--generated", type=int, metavar="N", help="run N generated scenarios instead (see eval/generated.py)")
     parser.add_argument("--seed", type=int, default=7, help="which generated scenarios")
@@ -192,6 +192,10 @@ def main() -> int:
     suffix = f"-generated{args.generated}" if args.generated else "-held-out" if args.held_out else ""
     suffix += (f"-x{args.repeat}" if args.repeat > 1 else "") + (f"-run{args.first_run}" if args.first_run else "") + (f"-{args.ablate}" if args.ablate else "")
     specs = generated.scenarios(args.generated, args.seed) if args.generated else {}
+    if args.only and specs:
+        specs, args.only = {name: spec for name, spec in specs.items() if name.split(":")[0] in args.only}, None
+    elif unknown := set(args.only or []) - {*SCENARIOS, *HELD_OUT}:
+        parser.error(f"unknown scenarios {sorted(unknown)}, choose from {[*SCENARIOS, *HELD_OUT]}")
     out = args.out or Path("eval/results") / f"{name.replace(':', '-').replace('/', '-')}{suffix}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     results = []
