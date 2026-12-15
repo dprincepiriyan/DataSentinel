@@ -1,0 +1,257 @@
+{
+ "fixer": "qwen3:14b",
+ "results": [
+  {
+   "scenario": "rename_two",
+   "root": "raw_products",
+   "fixable": true,
+   "outcome": "fixed",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "Source API changed column names: mapped title->name, product_category->category, price_usd->unit_price_usd to match contract. Schema diff showed removed/added columns but same data semantics.",
+   "seconds": 38.4,
+   "tokens": 4853,
+   "tool_calls": 2,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_products\", \"transform\": \"SELECT product_id, title AS name, product_category AS category, price_usd AS unit_price_usd FROM source\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_products\", \"passed\": true, \"rows\": 40, \"failures\": [], \"profile\": {\"product_id\": {\"type\": \"VARCHAR\", \"min\": \"P001\", \"max\": \"P040\"}, \"name\": {\"type\": \"VARCHAR\", \"min\": \"Product 1\", \"max\": \"Product 9\"}, \"category\": {\"type\": \"VARCHAR\", \"values\": [\"apparel\", \"electronics\", \"grocery\", \"home\", \"toys\"]}, \"unit_price_usd\": {\"type\": \"DOUBLE\", \"min\": \"17.09\", \"max\": \"492.05\", \"avg\": \"273.232\"}}}, {\"id\": \"stg_products\", \"passed\": true, \"rows\": 40, \"failures\": []}, {\"id\": \"inventory_health\", \"passed\": true, \"rows\": 200, \"failures\": []}, {\"id\": \"product_sales\", \"passed\": true, \"rows\": 40, \"failures\": []}], \"versions\": {\"raw_products\": 1}}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ],
+   "steps": [
+    {
+     "incident_id": 1,
+     "step": 1,
+     "tool": "run_sandbox",
+     "input_json": "{\"transform\": \"SELECT product_id, title AS name, product_category AS category, price_usd AS unit_price_usd FROM source\"}",
+     "output_json": "{\"attempt\": 1, \"passed\": true, \"pipelines_tested\": 4, \"next\": \"call submit_fix with attempt 1\"}",
+     "reasoning": "Okay, let's see. The incident is about the raw_products pipeline failing because the schema changed. The error says that columns category, name, and unit_price_usd were removed, and new columns price_usd, product_category, and title were added. The transform SQL is just SELECT * FROM source, which probably isn't mapping the new columns to the contract correctly.\n\nLooking at the contract, the expected columns are product_id, name, category, unit_price_usd. But the observed columns from the source now include title instead of name, product_category instead of category, and price_usd instead of unit_price_usd. So the source's column names don't match the contract anymore.\n\nThe problem is that the transform isn't renaming the source columns to match the contract. For example, the source has \"title\" which should be \"name\", \"product_category\" should be \"category\", and \"price_usd\" should be \"unit_price_usd\". The original transform just selects all columns from the source, but the contract expects different column names.\n\nSo the fix would be to adjust the transform SQL to rename the source columns to match the contract. That way, the output will have the correct column names and types. Let me check the schema diff again. The read_as section shows how the columns are being read from the source. So product_id is source.\"product_id\", title is source.\"title\", product_category is source.\"product_category\", and price_usd is source.\"price_usd\".\n\nTherefore, the correct transform should select product_id as product_id, title as name, product_category as category, and price_usd as unit_price_usd. That way, the output columns match the contract's expected names. The original transform was using SELECT *, which includes the wrong column names. By explicitly renaming them, the output will align with the contract.\n\nTesting this in run_sandbox should fix the schema checks. The downstream pipelines depend on the correct column names, so this change should resolve the quarantine. I need to make sure that all columns in the contract are present and correctly renamed. Also, check that there are no other columns being included unintentionally. Since the contract requires product_id, name, category, and unit_price_usd, renaming the source columns to these names should satisfy the checks.\n",
+     "tokens": 2424,
+     "at": "2026-12-15T15:26:33.151069+00:00"
+    },
+    {
+     "incident_id": 1,
+     "step": 2,
+     "tool": "submit_fix",
+     "input_json": "{\"attempt\": 1, \"cause\": \"schema_change\", \"confidence\": 0.95, \"explanation\": \"Source API changed column names: mapped title->name, product_category->category, price_usd->unit_price_usd to match contract. Schema diff showed removed/added columns but same data semantics.\"}",
+     "output_json": "{\"accepted\": true, \"fix_id\": 1, \"next\": \"waiting for approval and deployment\"}",
+     "reasoning": "Okay, let's see. The incident is about the raw_products pipeline failing because the schema changed. The error says that columns like category, name, and unit_price_usd were removed, and new ones like price_usd, product_category, and title were added. The transform SQL was just selecting all from source, but the schema doesn't match the contract anymore.\n\nLooking at the schema diff, the expected columns are product_id, name, category, unit_price_usd. But the observed columns are product_id, title, product_category, price_usd. So the names don't match. The column profiles show that in the last_good data, name, category, and unit_price_usd existed, but in the quarantined data, they're replaced by title, product_category, and price_usd. \n\nSo the problem is that the source API changed the column names. The original transform was selecting all columns from the source, but the source now has different column names. The contract expects old names, but the source provides new ones. Therefore, the transform needs to map the new column names to the old ones.\n\nThe solution is to rename the columns in the SELECT statement. For example, title should be aliased as name, product_category as category, and price_usd as unit_price_usd. That way, the output columns match the contract's expected names. \n\nTesting this with run_sandbox, the attempt passed, so the SQL should be correct. Now, I need to submit the fix with the corrected transform SQL. The cause is a schema change because the source's column names were changed. Confidence is high since the test passed. The explanation should mention the column name changes and the aliases applied.\n",
+     "tokens": 2429,
+     "at": "2026-12-15T15:26:50.312855+00:00"
+    }
+   ],
+   "run": 0
+  },
+  {
+   "scenario": "epoch_ms",
+   "root": "raw_shipments",
+   "fixable": true,
+   "outcome": "fixed",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "The source changed shipped_at and delivered_at from TIMESTAMP to BIGINT (probably milliseconds since epoch). The fix converts them back to TIMESTAMP using make_timestamp(CAST(... * 1000) with the conversion factor provided in the schema diff.",
+   "seconds": 33.5,
+   "tokens": 5602,
+   "tool_calls": 2,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_shipments\", \"transform\": \"SELECT shipment_id, order_id, warehouse, carrier, make_timestamp(CAST(source.\\\"shipped_at\\\" AS BIGINT) * 1000) AS shipped_at, make_timestamp(CAST(source.\\\"delivered_at\\\" AS BIGINT) * 1000) AS delivered_at FROM source\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_shipments\", \"passed\": true, \"rows\": 1193, \"failures\": [], \"profile\": {\"shipment_id\": {\"type\": \"VARCHAR\", \"min\": \"S00001\", \"max\": \"S01500\"}, \"order_id\": {\"type\": \"VARCHAR\", \"min\": \"O00001\", \"max\": \"O01500\"}, \"warehouse\": {\"type\": \"VARCHAR\", \"values\": [\"WH-APAC\", \"WH-EU\", \"WH-LATAM\", \"WH-MEA\", \"WH-NA\"]}, \"carrier\": {\"type\": \"VARCHAR\", \"values\": [\"dhl\", \"fedex\", \"local\", \"ups\"]}, \"shipped_at\": {\"type\": \"TIMESTAMP\", \"min\": \"2026-11-01 17:26:00\", \"max\": \"2026-12-03 22:59:00\"}, \"delivered_at\": {\"type\": \"TIMESTAMP\", \"nulls\": 380, \"min\": \"2026-11-03 20:46:00\", \"max\": \"2026-12-13 15:28:00\"}}}, {\"id\": \"stg_shipments\", \"passed\": true, \"rows\": 1193, \"failures\": []}, {\"id\": \"shipment_sla\", \"passed\": true, \"rows\": 20, \"failures\": []}, {\"id\": \"shipment_sla_apac\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"shipment_sla_eu\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"shipment_sla_latam\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"shipment_sla_mea\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"shipment_sla_na\", \"passed\": true, \"rows\": 4, \"failures\": []}], \"versions\": {\"raw_shipments\": 1}}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ],
+   "steps": [
+    {
+     "incident_id": 1,
+     "step": 1,
+     "tool": "run_sandbox",
+     "input_json": "{\"transform\": \"SELECT shipment_id, order_id, warehouse, carrier, make_timestamp(CAST(source.\\\"shipped_at\\\" AS BIGINT) * 1000) AS shipped_at, make_timestamp(CAST(source.\\\"delivered_at\\\" AS BIGINT) * 1000) AS delivered_at FROM source\"}",
+     "output_json": "{\"attempt\": 1, \"passed\": true, \"pipelines_tested\": 8, \"next\": \"call submit_fix with attempt 1\"}",
+     "reasoning": "Okay, let's see. The pipeline raw_shipments is failing because the columns shipped_at and delivered_at changed from TIMESTAMP to BIGINT. The error message says that the schema check failed because these columns are now BIGINT instead of TIMESTAMP. The schema diff provides a 'convert' section which shows how to convert them back to TIMESTAMP. The convert for shipped_at is make_timestamp(CAST(source.\"shipped_at\" AS BIGINT) * 1000), and similarly for delivered_at.\n\nThe original transform SQL is just SELECT * FROM source. But since the source is returning BIGINTs for those timestamps, the output is quarantined. The solution is to modify the transform SQL to convert those BIGINTs back to TIMESTAMP using the provided conversion expressions.\n\nSo, the new transform should select all columns, but cast shipped_at and delivered_at using the convert expressions. The other columns are fine as they are. The target contract requires them to be TIMESTAMP, so the conversion is necessary. \n\nI need to write a SELECT statement that includes these conversions. The rest of the columns can be selected as is. Let me check the column names again. The source has shipment_id, order_id, warehouse, carrier, shipped_at, delivered_at. The convert expressions use source.\"shipped_at\" and source.\"delivered_at\", so in the SELECT, I should apply those casts.\n\nSo the new transform SQL would be:\n\nSELECT \n  shipment_id,\n  order_id,\n  warehouse,\n  carrier,\n  make_timestamp(CAST(source.\"shipped_at\" AS BIGINT) * 1000) AS shipped_at,\n  make_timestamp(CAST(source.\"delivered_at\" AS BIGINT) * 1000) AS delivered_at\nFROM source;\n\nThis way, the columns shipped_at and delivered_at are converted back to TIMESTAMP as required by the contract. The other columns are selected directly from the source. \n\nI should test this with run_sandbox to ensure that it passes the schema checks and that downstream pipelines can process the data correctly. Since the definition_changed_since_last_good_run is false, the issue is with the source data type change, so the fix is in the transform.\n",
+     "tokens": 2866,
+     "at": "2026-12-15T15:27:16.546045+00:00"
+    },
+    {
+     "incident_id": 1,
+     "step": 2,
+     "tool": "submit_fix",
+     "input_json": "{\"cause\": \"schema_change\", \"confidence\": 1, \"explanation\": \"The source changed shipped_at and delivered_at from TIMESTAMP to BIGINT (probably milliseconds since epoch). The fix converts them back to TIMESTAMP using make_timestamp(CAST(... * 1000) with the conversion factor provided in the schema diff.\", \"attempt\": 1}",
+     "output_json": "{\"accepted\": true, \"fix_id\": 1, \"next\": \"waiting for approval and deployment\"}",
+     "reasoning": "Okay, let's see. The pipeline raw_shipments is failing because the columns shipped_at and delivered_at are now BIGINT instead of TIMESTAMP. The schema diff provided has a 'convert' section that shows how to fix this. The convert statements use make_timestamp with the BIGINT values multiplied by 1000. \n\nThe user ran the run_sandbox with a transform that applies those conversions, and it passed. So now I need to submit the fix. The cause here is a schema change since the source's data type changed. The confidence is high because the conversion worked in the sandbox. The explanation should mention that the source changed the types and the fix converts them back to TIMESTAMP using the provided SQL.\n\nI need to call submit_fix with attempt 1, cause schema_change, confidence 1.0, and the explanation. That should resolve the issue and unquarantine the pipeline.\n",
+     "tokens": 2736,
+     "at": "2026-12-15T15:27:27.612048+00:00"
+    }
+   ],
+   "run": 0
+  },
+  {
+   "scenario": "price_text",
+   "root": "raw_order_items",
+   "fixable": true,
+   "outcome": "fixed",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "cause_correct": true,
+   "explanation": "unit_price had currency codes (e.g., 'LCY') appended to numeric values, changing its type from DOUBLE to VARCHAR. The fix removes currency codes using SPLIT_PART and recasts to DOUBLE, restoring compliance with the contract.",
+   "seconds": 41.5,
+   "tokens": 5116,
+   "tool_calls": 2,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_order_items\", \"transform\": \"SELECT order_id, product_id, quantity, CAST(SPLIT_PART(unit_price, ' ', 1) AS DOUBLE) AS unit_price FROM source\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_order_items\", \"passed\": true, \"rows\": 3750, \"failures\": [], \"profile\": {\"order_id\": {\"type\": \"VARCHAR\", \"min\": \"O00001\", \"max\": \"O01500\"}, \"product_id\": {\"type\": \"VARCHAR\", \"min\": \"P001\", \"max\": \"P040\"}, \"quantity\": {\"type\": \"BIGINT\", \"values\": [\"1\", \"2\", \"3\"]}, \"unit_price\": {\"type\": \"DOUBLE\", \"min\": \"15.82\", \"max\": \"41004.17\", \"avg\": \"5123.32\"}}}, {\"id\": \"stg_order_items\", \"passed\": true, \"rows\": 3750, \"failures\": []}, {\"id\": \"fct_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"customer_360\", \"passed\": true, \"rows\": 200, \"failures\": []}, {\"id\": \"orders_by_status_apac\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_eu\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_latam\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_mea\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_na\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"payment_reconciliation\", \"passed\": true, \"rows\": 1409, \"failures\": []}, {\"id\": \"product_sales\", \"passed\": true, \"rows\": 40, \"failures\": []}, {\"id\": \"revenue_daily\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_apac\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_eu\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_latam\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_mea\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_na\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"top_products_apac\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_eu\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_latam\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_mea\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_na\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"customer_ltv_apac\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_eu\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_latam\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_mea\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_na\", \"passed\": true, \"rows\": 3, \"failures\": []}], \"versions\": {\"raw_order_items\": 1}}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ],
+   "steps": [
+    {
+     "incident_id": 1,
+     "step": 1,
+     "tool": "run_sandbox",
+     "input_json": "{\"transform\": \"SELECT order_id, product_id, quantity, CAST(SPLIT_PART(unit_price, ' ', 1) AS DOUBLE) AS unit_price FROM source\"}",
+     "output_json": "{\"attempt\": 1, \"passed\": true, \"pipelines_tested\": 27, \"next\": \"call submit_fix with attempt 1\"}",
+     "reasoning": "Okay, let's tackle this problem step by step. The incident is about the pipeline \"raw_order_items\" failing because the unit_price column changed from DOUBLE to VARCHAR. The error message says that the schema check failed due to this type change. The goal is to fix the transform SQL so that the output matches the contract again.\n\nFirst, I need to understand why the unit_price is now a VARCHAR. Looking at the column profiles, in the quarantined data, the unit_price has values like \"101.25 LCY\" and \"93.75 LCY\". The presence of \"LCY\" (which might stand for Local Currency) suggests that the data now includes currency codes, which are strings. Previously, it was just numbers, hence DOUBLE. So the source data changed, leading to the type mismatch.\n\nThe pipeline's current transform is \"SELECT * FROM source\", which directly takes all columns from the source. Since the source now has unit_price as a VARCHAR, the pipeline's output is also VARCHAR, violating the contract that expects DOUBLE.\n\nThe solution is to convert the unit_price back to DOUBLE, but we need to handle the currency codes. However, the problem is that the values now include non-numeric characters (\"LCY\"). Simply casting to DOUBLE would fail because of these strings. So, maybe the currency code is part of the string, and we need to remove it before conversion.\n\nLooking at the schema diff, there's no \"convert\" section provided, but the user mentioned that if there's a convert, it's the exact SQL to use. Since there's no convert here, I need to figure out how to process the unit_price.\n\nPossible steps:\n1. Remove the currency code (e.g., \"LCY\") from the unit_price string.\n2. Convert the remaining numeric string to DOUBLE.\n\nAssuming that the currency code is always at the end, like \"101.25 LCY\", we can use string functions to split and take the first part. For example, using SPLIT_PART(unit_price, ' ', 1) to get \"101.25\", then cast to DOUBLE.\n\nSo the transformed SQL would select all columns, but for unit_price, apply this conversion. The rest of the columns can remain as is.\n\nTesting this in the sandbox would be important. If the conversion works, then the output would have unit_price as DOUBLE, matching the contract. If there are other variations in the currency codes or formatting, this might not work, but given the sample data, this seems like a reasonable approach.\n\nAnother consideration: if some entries don't have the currency code, or have different formats, this might fail. But since the schema check is failing, it's likely that all entries now have this format. If not, more complex handling would be needed, but that's beyond the current scope.\n\nTherefore, the corrected transform SQL should include this conversion for unit_price.\n",
+     "tokens": 2657,
+     "at": "2026-12-15T15:27:58.641996+00:00"
+    },
+    {
+     "incident_id": 1,
+     "step": 2,
+     "tool": "submit_fix",
+     "input_json": "{\"attempt\": 1, \"cause\": \"schema_change\", \"confidence\": 1, \"explanation\": \"unit_price had currency codes (e.g., 'LCY') appended to numeric values, changing its type from DOUBLE to VARCHAR. The fix removes currency codes using SPLIT_PART and recasts to DOUBLE, restoring compliance with the contract.\"}",
+     "output_json": "{\"accepted\": true, \"fix_id\": 1, \"next\": \"waiting for approval and deployment\"}",
+     "reasoning": "Okay, let's see. The pipeline raw_order_items failed because the unit_price column changed from DOUBLE to VARCHAR. The error message says that the observed type is VARCHAR, but the contract expects DOUBLE. The column profiles show that in the quarantined data, unit_price has values like \"101.25 LCY\" and \"93.75 LCY\", which include a currency code. So the problem is that the unit_price now has currency symbols, making it a string instead of a numeric type.\n\nThe previous attempt used a transform that splits the unit_price, taking the first part before the space and casting it to DOUBLE. That worked in the sandbox test. Now, I need to confirm that this fix is correct. The CAST and SPLIT_PART functions remove the currency code, converting the string back to a numeric value. This should align the data with the contract's requirement for DOUBLE. Since the sandbox test passed, the fix should be submitted. The cause here is a schema change because the source data's format changed. The explanation should mention that the unit_price had currency codes added, and the fix removes them to restore the DOUBLE type. Confidence is high because the test passed. So, the next step is to call submit_fix with the attempt number, cause as schema_change, confidence 1, and the explanation.\n",
+     "tokens": 2459,
+     "at": "2026-12-15T15:28:12.985230+00:00"
+    }
+   ],
+   "run": 0
+  },
+  {
+   "scenario": "fx_inverted",
+   "root": "raw_fx_rates",
+   "fixable": true,
+   "outcome": "fixed",
+   "final_state": "RESOLVED",
+   "cause": "bad_values",
+   "cause_correct": true,
+   "explanation": "The rate_to_usd values were inverted (e.g., 83.33 instead of 0.012). The fix divides 1 by rate_to_usd to correct the inversion, restoring values to the expected range (0.1701-1.531).",
+   "seconds": 52.0,
+   "tokens": 5422,
+   "tool_calls": 2,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_fx_rates\", \"transform\": \"SELECT currency, 1 / rate_to_usd AS rate_to_usd, as_of FROM source\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"raw_fx_rates\", \"passed\": true, \"rows\": 5, \"failures\": [], \"profile\": {\"currency\": {\"type\": \"VARCHAR\", \"values\": [\"AED\", \"BRL\", \"EUR\", \"INR\", \"USD\"]}, \"rate_to_usd\": {\"type\": \"DOUBLE\", \"values\": [\"0.012\", \"0.18999999999999997\", \"0.27\", \"1.0\", \"1.08\"]}, \"as_of\": {\"type\": \"DATE\", \"values\": [\"2026-11-01\"]}}}, {\"id\": \"stg_fx_rates\", \"passed\": true, \"rows\": 5, \"failures\": []}, {\"id\": \"fct_orders\", \"passed\": true, \"rows\": 1500, \"failures\": []}, {\"id\": \"customer_360\", \"passed\": true, \"rows\": 200, \"failures\": []}, {\"id\": \"orders_by_status_apac\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_eu\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_latam\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_mea\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"orders_by_status_na\", \"passed\": true, \"rows\": 4, \"failures\": []}, {\"id\": \"payment_reconciliation\", \"passed\": true, \"rows\": 1409, \"failures\": []}, {\"id\": \"product_sales\", \"passed\": true, \"rows\": 40, \"failures\": []}, {\"id\": \"revenue_daily\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_apac\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_eu\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_latam\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_mea\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"revenue_daily_na\", \"passed\": true, \"rows\": 30, \"failures\": []}, {\"id\": \"top_products_apac\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_eu\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_latam\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_mea\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"top_products_na\", \"passed\": true, \"rows\": 10, \"failures\": []}, {\"id\": \"customer_ltv_apac\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_eu\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_latam\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_mea\", \"passed\": true, \"rows\": 3, \"failures\": []}, {\"id\": \"customer_ltv_na\", \"passed\": true, \"rows\": 3, \"failures\": []}], \"versions\": {\"raw_fx_rates\": 1}}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ],
+   "steps": [
+    {
+     "incident_id": 1,
+     "step": 1,
+     "tool": "run_sandbox",
+     "input_json": "{\"transform\": \"SELECT currency, 1 / rate_to_usd AS rate_to_usd, as_of FROM source\"}",
+     "output_json": "{\"attempt\": 1, \"passed\": true, \"pipelines_tested\": 27, \"next\": \"call submit_fix with attempt 1\"}",
+     "reasoning": "Okay, let's see. The incident is about the raw_fx_rates pipeline failing because the mean rate_to_usd is way higher than expected. The error says observed mean is 18.8452, but it should be between 0.1701 and 1.531. The schema diff shows that the columns are the same type, so the issue isn't a schema change. The column profiles show that in the quarantined data, the rate_to_usd values are much higher than in the last good run. For example, values like 83.3333 instead of 0.012 or 1.08.\n\nHmm, the transform SQL is just SELECT * FROM source. So the problem must be in the source data. But the source is a REST API. Wait, the source_outage is a possible cause, but the pipeline has a has_batch, so maybe the data is there. The definition hasn't changed since the last good run, so it's not a transform error. The schema is the same, so maybe the data itself is wrong. The values in the quarantined data are inverted. Like, if the rate_to_usd should be the rate from the currency to USD, maybe the API is returning the inverse, like USD to currency instead. For example, 83.3333 instead of 0.012 (which is 1/83.3333). That would explain the high values.\n\nSo the fix would be to invert the rate_to_usd values. Instead of selecting source.rate_to_usd, divide 1 by that value. Let me check the last good values. In the last good, rate_to_usd had values like 0.012, 0.19, etc. If the quarantined data has 83.3333, which is 1/0.012, then dividing 1 by source.rate_to_usd would correct it. So the transform should be SELECT currency, 1 / rate_to_usd AS rate_to_usd, as_of FROM source. That way, the values would be corrected to the expected range. Let me test this logic with the sample values. For example, 83.3333 becomes 1/83.3333 \u2248 0.012, which matches the last good data. Similarly, 5.26315789 becomes 1/5.26315789 \u2248 0.19, which is in the last good's values. That seems right.\n\nSo the new transform SQL would be SELECT currency, 1 / rate_to_usd AS rate_to_usd, as_of FROM source. This should fix the mean check. Now, I need to use the run_sandbox tool to test this. Let's call that function with the new transform. If it passes, then submit the fix with the cause as bad_values, since the source data has incorrect values. The confidence would be high because the calculation directly addresses the inversion issue.\n",
+     "tokens": 2720,
+     "at": "2026-12-15T15:28:45.959132+00:00"
+    },
+    {
+     "incident_id": 1,
+     "step": 2,
+     "tool": "submit_fix",
+     "input_json": "{\"attempt\": 1, \"cause\": \"bad_values\", \"confidence\": 1, \"explanation\": \"The rate_to_usd values were inverted (e.g., 83.33 instead of 0.012). The fix divides 1 by rate_to_usd to correct the inversion, restoring values to the expected range (0.1701-1.531).\"}",
+     "output_json": "{\"accepted\": true, \"fix_id\": 1, \"next\": \"waiting for approval and deployment\"}",
+     "reasoning": "Okay, let's see. The incident is about the raw_fx_rates pipeline, which failed because the mean rate_to_usd was way higher than expected. The error message says the observed mean was 18.8452, but it should be between 0.1701 and 1.531. The schema diff shows that the columns are the same type, so the issue isn't with the schema but the data values.\n\nLooking at the column profiles, the last_good data had rates like 0.012, 0.19, up to 1.08. But the quarantined data has values like 83.33, which is way off. That suggests that the rate_to_usd values in the new data are inverted. For example, if the API is returning the rate as USD to currency instead of currency to USD, that would explain the high numbers. \n\nThe user tried a transform that divides 1 by rate_to_usd, which would correct an inverted rate. The run_sandbox test passed, so that transform works. The submit_fix tool needs to be called with the attempt number, cause, confidence, and explanation. The cause here is likely a schema change because the source data's structure might have changed, even though the schema types are the same. But wait, the schema diff didn't show any changes. Hmm, maybe it's a bad_values issue because the values are incorrect, not the schema. But the error is about the mean, which is a data quality check, not a schema check. \n\nWait, the definition_changed_since_last_good_run is false, so the pipeline's transform hasn't changed. The problem is the source data. But the schema diff says the observed types are the same. So maybe the source_outage is not the case here. The values are just wrong. But the cause options don't have a \"bad data\" category. The options are schema_change, source_outage, bad_values, volume_anomaly, transform_error. The error here is bad_values because the values are incorrect. So the cause should be bad_values. \n\nThe explanation should state that the rate_to_usd values were inverted, so dividing by 1 corrected them. Confidence is high since the test passed. So the submit_fix call should have cause as bad_values, confidence 1, and the explanation.\n",
+     "tokens": 2702,
+     "at": "2026-12-15T15:29:09.511121+00:00"
+    }
+   ],
+   "run": 0
+  },
+  {
+   "scenario": "lost_links",
+   "root": "raw_refunds",
+   "fixable": false,
+   "outcome": "correctly escalated",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "cause_correct": true,
+   "explanation": "The source is returning 14 null values in the payment_id column, which violates the not_null constraint. The pipeline cannot impute or correct this without invalid data, requiring the source to provide valid payment_id values.",
+   "seconds": 79.2,
+   "tokens": 6065,
+   "tool_calls": 2,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"raw_refunds\", \"transform\": \"SELECT * FROM source WHERE payment_id IS NOT NULL\"}",
+     "sandbox_json": "{\"passed\": false, \"error\": null, \"pipelines\": [{\"id\": \"raw_refunds\", \"passed\": false, \"rows\": 27, \"failures\": [\"deletes data: 14 of 41 different source records are missing from the output\"], \"profile\": {\"refund_id\": {\"type\": \"VARCHAR\", \"min\": \"R00136\", \"max\": \"R01474\"}, \"payment_id\": {\"type\": \"VARCHAR\", \"min\": \"PAY00136\", \"max\": \"PAY01474\"}, \"amount\": {\"type\": \"DOUBLE\", \"min\": \"89.48\", \"max\": \"91000.01\", \"avg\": \"11277.3\"}, \"created_at\": {\"type\": \"TIMESTAMP\", \"min\": \"2026-11-09 01:43:00\", \"max\": \"2026-12-13 14:23:00\"}}}], \"versions\": {\"raw_refunds\": 1}}",
+     "passed": 0,
+     "submitted": 0
+    }
+   ],
+   "steps": [
+    {
+     "incident_id": 1,
+     "step": 1,
+     "tool": "run_sandbox",
+     "input_json": "{\"transform\": \"SELECT * FROM source WHERE payment_id IS NOT NULL\"}",
+     "output_json": "{\"attempt\": 1, \"passed\": false, \"runs_left\": 5, \"failed_pipeline\": \"raw_refunds\", \"failures\": [\"deletes data: 14 of 41 different source records are missing from the output\"], \"your_output\": {\"refund_id\": {\"type\": \"VARCHAR\", \"min\": \"R00136\", \"max\": \"R01474\"}, \"payment_id\": {\"type\": \"VARCHAR\", \"min\": \"PAY00136\", \"max\": \"PAY01474\"}, \"amount\": {\"type\": \"DOUBLE\", \"min\": \"89.48\", \"max\": \"91000.01\", \"avg\": \"11277.3\"}, \"created_at\": {\"type\": \"TIMESTAMP\", \"min\": \"2026-11-09 01:43:00\", \"max\": \"2026-12-13 14:23:00\"}}}",
+     "reasoning": "Okay, let's see. The incident is about the raw_refunds pipeline failing because there are 14 nulls in the payment_id column, which is supposed to be not null. The error message says that the check for not_null:payment_id failed. The pipeline's transform is just SELECT * FROM source, so it's passing through all the data from the REST API.\n\nLooking at the schema diff, there's no change in the expected vs observed types, so the problem isn't a schema change. The column profiles show that in the quarantined data, payment_id has 14 nulls, but in the last_good, there were no nulls. The source is a REST API, so maybe the API started returning some refunds without payment_id. But the pipeline can't handle that because the contract requires it to be not null.\n\nSince the pipeline's transform is just selecting all columns, maybe the issue is that the source data now has missing payment_id fields. The solution would be to filter out any rows where payment_id is null. But wait, the pipeline's contract requires payment_id to be not null, so those rows should be excluded. However, the current transform doesn't do that. So modifying the transform to exclude rows with null payment_id would fix the issue. \n\nSo the new SQL should be SELECT * FROM source WHERE payment_id IS NOT NULL. That way, any rows with null payment_id are excluded, ensuring the output meets the not_null constraint. Let me check the column profiles again. The last_good had no nulls, so this filtering would align the quarantined data with the last_good by removing those 14 nulls. \n\nTesting this in run_sandbox should show that the output now has no nulls in payment_id. If that works, then the fix is to add that WHERE clause. There's no need to change other pipelines since the issue is in the raw_refunds pipeline itself. The cause is probably bad_values because the source data has missing values that weren't there before. So the fix is to adjust the transform to exclude those invalid rows.\n",
+     "tokens": 2378,
+     "at": "2026-12-15T15:29:33.390465+00:00"
+    },
+    {
+     "incident_id": 1,
+     "step": 2,
+     "tool": "escalate",
+     "input_json": "{\"cause\": \"bad_values\", \"reason\": \"The source is returning 14 null values in the payment_id column, which violates the not_null constraint. The pipeline cannot impute or correct this without invalid data, requiring the source to provide valid payment_id values.\"}",
+     "output_json": "{\"escalated\": true}",
+     "reasoning": "Okay, let's see. The problem is that the raw_refunds pipeline has 14 nulls in the payment_id column, which is supposed to be not null. The initial attempt to fix it by filtering out nulls with WHERE payment_id IS NOT NULL failed because it deleted those 14 records. But the error message says that the check failed because there are 14 nulls, so the solution needs to ensure that payment_id is not null without removing the records.\n\nWait, maybe the issue isn't that the data has nulls, but that the source is returning nulls where it shouldn't. The schema diff shows that the observed types match the expected, so the problem is in the data, not the schema. The column profiles for quarantined show that payment_id has 14 nulls, but in last_good, there were none. So the source might have changed, but the pipeline's transform is just selecting all from source. \n\nBut the pipeline's transform is \"SELECT * FROM source\", which means it's not doing any processing. If the source is returning nulls for payment_id, then the pipeline can't fix that unless there's a way to handle it in the transform. However, the error is that the output has nulls where it shouldn't. But the user can't change the source, so the pipeline needs to handle it. But how?\n\nWait, maybe the source is supposed to have payment_id, but in some cases, it's missing. The pipeline's contract requires payment_id to be not null, so the transform needs to ensure that. But how can the transform fix that? If the source is returning nulls, the pipeline can't magically fill them in unless there's some logic to do so. But the problem is that the source might be incorrect. However, the pipeline can't fix the source, so maybe the error is due to a schema change where the source now allows nulls, but the pipeline's contract still requires them to be not null. \n\nWait, the schema diff shows that the expected and observed types are the same. So the source's structure hasn't changed. Then why are there nulls now? Maybe the source started returning nulls for payment_id in some records. But the pipeline's transform is just selecting all, so those nulls are passed through. The check is failing because of the nulls. \n\nBut the user can't change the source. So the pipeline needs to handle this. However, the only way to handle it is to either filter out the nulls (which the first attempt did, but that's not allowed because it deletes data) or to replace the nulls with some default value. But the contract says payment_id is not null, so replacing nulls with a default might be an option. However, the problem is that the pipeline's contract requires the data to be correct. If the source is sending nulls, but the pipeline can't fix that, then maybe the issue is a source outage or schema change. \n\nWait, the definition_changed_since_last_good_run is false, so the pipeline's own SQL hasn't changed. So the problem is either in the source or in the data. Since the schema diff shows that the structure is the same, it's likely that the source is now returning nulls where it didn't before. That would be a bad_values issue because the data is incorrect (nulls where they shouldn't be). \n\nBut how to fix it? The pipeline can't modify the source, so the only option is to handle the nulls in the transform. However, the check is failing because there are nulls. The initial attempt filtered them out, but that's not allowed. So maybe the correct approach is to replace the nulls with a valid value, but that's not possible without knowing what the correct value should be. Alternatively, maybe the source is supposed to have payment_id, but in some cases, it's missing, and the pipeline needs to handle that by imputing or rejecting those records. \n\nBut the error is that the check failed because of nulls. The only way to pass the check is to ensure that payment_id is not null. If the source is returning nulls, the pipeline can't fix that unless there's a way to correct it. However, the pipeline can't change the source, so perhaps the issue is a source_outage, but the source is returning data, just with nulls. \n\nAlternatively, maybe the source is supposed to have payment_id, but in some cases, it's missing, and the pipeline needs to handle it. But without knowing the correct value, the pipeline can't impute. So the only option is to filter out the nulls, but that would delete data, which the sandbox is not allowing. \n\nWait, the error message from the first attempt says \"deletes data: 14 of 41 different source records are missing from the output\". The sandbox is rejecting that because it's deleting data. So the fix can't involve filtering out the nulls. Therefore, the problem must be that the source is returning nulls where it shouldn't, and the pipeline can't fix that. But the pipeline's contract requires payment_id to be not null. \n\nThis seems like a bad_values issue because the data has nulls where it shouldn't. The pipeline can't fix the data, so the only option is to escalate, because the source is providing incorrect data. However, the user might have to contact the source team to fix it. But according to the rules, if the data is missing (like empty source, column removed, etc.), escalate. But here, the source is providing data, just with nulls. \n\nAlternatively, maybe the source's API changed, and now payment_id is optional, but the pipeline's contract still requires it. That would be a schema_change. But the schema diff shows that the observed and expected types are the same. So the schema hasn't changed. Therefore, it's a bad_values issue. \n\nBut how to fix it? The pipeline can't modify the source, and the transform can't impute the values. So the only option is to escalate because the data is incorrect and the pipeline can't fix it. However, the user might need to check if there's a way to handle the nulls in the transform. For example, using COALESCE to replace nulls with a default, but that would be making up data, which isn't allowed. \n\nWait, the contract requires payment_id to be not null, so the pipeline must ensure that. If the source is sending nulls, the pipeline can't proceed. Therefore, the correct action is to escalate, as the source is providing invalid data. The user can't fix it in the pipeline because the data is missing, even though the source is returning some data. \n\nSo the answer is to escalate with cause bad_values, explaining that the payment_id has 14 nulls which need to be addressed by the source.\n",
+     "tokens": 3687,
+     "at": "2026-12-15T15:30:33.610303+00:00"
+    }
+   ],
+   "run": 0
+  },
+  {
+   "scenario": "truncated",
+   "root": "raw_payments",
+   "fixable": false,
+   "outcome": "correctly escalated",
+   "final_state": "ESCALATED",
+   "cause": "volume_anomaly",
+   "cause_correct": true,
+   "explanation": "The raw_payments pipeline is failing due to a volume anomaly, with only 422 rows observed (expected between 704.5 and 2818). The transform SQL is correct (SELECT * FROM source), and schema checks pass. The issue is likely upstream, with the REST API source returning fewer rows than usual. No changes to the pipeline's definition or schema are detected, but the source data volume is insufficient to meet the expected range.",
+   "seconds": 38.4,
+   "tokens": 3158,
+   "tool_calls": 1,
+   "fixes": [],
+   "steps": [
+    {
+     "incident_id": 1,
+     "step": 1,
+     "tool": "escalate",
+     "input_json": "{\"cause\": \"volume_anomaly\", \"reason\": \"The raw_payments pipeline is failing due to a volume anomaly, with only 422 rows observed (expected between 704.5 and 2818). The transform SQL is correct (SELECT * FROM source), and schema checks pass. The issue is likely upstream, with the REST API source returning fewer rows than usual. No changes to the pipeline's definition or schema are detected, but the source data volume is insufficient to meet the expected range.\"}",
+     "output_json": "{\"escalated\": true}",
+     "reasoning": "Okay, let's tackle this problem step by step. The incident is about the raw_payments pipeline, which failed due to a volume anomaly. The error message says that the observed number of rows is 422, but the expected range is between 704.5 and 2818, with a median of 1409 from the last good run. The pipeline's transform is currently just \"SELECT * FROM source\", and the schema diff shows no changes in column types or names. The column profiles for last_good and quarantined show some differences in min and max values, but the types are the same.\n\nFirst, I need to understand why the volume is so low. The pipeline is a raw pipeline that reads from a REST API. The definition hasn't changed since the last good run, so the issue isn't with the transform SQL itself. The problem might be with the source data. The source URL is \"http://mock/payments/payments\", which might be a mock server. Maybe the mock server is returning fewer rows than usual. But how can I check that?\n\nSince the pipeline is reading from a REST API, the issue could be that the API is returning an incomplete response. However, the schema diff doesn't show any changes, so the structure of the data is the same. The column profiles for quarantined data have lower max values for payment_id and order_id (PAY00448 and O00448 vs. PAY01500 and O01500 in last_good). This suggests that the quarantined data has fewer entries, which aligns with the volume anomaly.\n\nThe transform SQL is \"SELECT * FROM source\", which is correct if the source data is properly formatted. But if the source is returning fewer rows, the pipeline can't help but output fewer rows. However, the problem is that the pipeline is supposed to have a certain volume, and this is below the expected range. The error is a volume check failure, not a data quality check.\n\nSince the pipeline's transform hasn't changed, and the schema is the same, the issue is likely with the source data. But the user can't be sure if it's a source outage or if the data is just sparse. However, the error is a volume anomaly, not a schema change. The definition hasn't changed, so it's not a transform error. The source is a REST API, and if it's returning fewer rows, that's a source_outage or maybe a bad_values issue if the data is incorrect.\n\nBut the problem is that the volume is too low. The pipeline's transform is correct, so the issue is upstream. However, the user can't modify the source. The only thing they can do is check if the source is returning data correctly. But since the user can't access the source, they might need to escalate if the source is indeed the problem.\n\nWait, but the user is supposed to fix the pipeline if possible. However, the pipeline's SQL is already correct. The problem is that the source is returning fewer rows. But the pipeline can't be fixed in terms of SQL because it's just selecting all from source. Unless there's a misunderstanding here. Maybe the source is returning data with some errors, like missing fields, but the schema diff shows no changes. The column profiles don't indicate missing values, just lower max IDs.\n\nAlternatively, maybe the source is returning data that's not properly parsed. For example, if the API is returning a different structure, but the schema diff says the observed schema matches the expected. So that's not the case.\n\nIn this scenario, the pipeline's transform is correct, and the issue is with the source data volume. Since the user can't change the source, the only option is to escalate, noting that the source is returning fewer rows than expected, leading to the volume anomaly. The pipeline's SQL is correct, so the problem is upstream.\n",
+     "tokens": 3158,
+     "at": "2026-12-15T15:31:15.335329+00:00"
+    }
+   ],
+   "run": 0
+  }
+ ]
+}

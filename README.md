@@ -14,7 +14,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the build plan.
 - **Phase 2 (done):** data contracts, schema drift and quality checks, drift against history, and quarantine of bad output.
 - **Phase 3 (done):** pipeline and column lineage, impact reports, and circuit breakers that pause everything downstream of a failure.
 - **Phase 4 (done):** incidents, remediation tools, patch validation, a locked sandbox that tests a fix on the whole downstream chain, and a rule-based fixer as the baseline.
-- **Phase 5 (done):** an LLM remediation agent (tool-use loop, budgets, full trace) on a free open model through Ollama. It repairs renamed fields, restructured JSON, unit changes, duplicates, a broken transform and wrong currency codes end to end, and has never shipped a wrong fix in the evaluation. A human approves every fix it writes.
+- **Phase 5 (done):** an LLM remediation agent (tool-use loop, budgets, full trace) on a free open model through Ollama. It repairs renamed fields, restructured JSON, unit changes, duplicates, a broken transform and wrong currency codes end to end, with one wrong fix in all its evaluation runs since the safety checks were added (an invented date, week 5), whose cause is now blocked. A human approves every fix it writes.
 - **Phase 6 (done):** approval policy, incident UI, versioned deploys, recovery in one transaction, validation, and automatic rollback.
 - **Phase 7 (done):** 12 development and 6 held-out scenarios, 48 generated ones never seen by the agent, repeated runs and ablations, each scored by comparing the recovered tables with the original data. Results are below.
 - **Real data (done for review):** 15 years of NYC taxi files replayed month by month, with expected outcomes written before the run. Results below.
@@ -82,7 +82,7 @@ Every fix is approved, deployed, and the recovered tables are compared with the 
 | 12 development scenarios | 8/12 | 9/12 | 10/12 | 11/12 (8b), **12/12** (14b) |
 | 6 held-out scenarios, never used for tuning | 2/6 | 6/6 | 6/6 | 6/6 |
 | **48 generated scenarios, never seen** | 32/48 | 45/48 | 42, 43, 40 (3 runs) | **44, 45, 43** (14b), **47** (8b) |
-| False fixes, across every run | 0 | 0 | 0 | 0 |
+| False fixes in these runs | 0 | 0 | 0 | 0 |
 
 The generated scenarios apply 12 kinds of break to columns across 8 sources (`eval/generated.py`), evenly across kinds with a fixed seed; nothing was tuned on them. `qwen3:14b` ran 3 times with different seeds to show the spread; `qwen3:8b` ran once.
 
@@ -97,6 +97,12 @@ The generated scenarios apply 12 kinds of break to columns across 8 sources (`ev
 | Number as text, nested object, dropped column, nulls, empty feed, missing rows | all right | all right |
 
 The agent wins wherever judgment is needed (units, value formats, duplicates, odd renames); the rules win on the mechanical date conversion. So the worker now runs **the rules first and hands the agent whatever they can't fix** (`--fixer hybrid`, the default). The hybrid numbers above are worked out from the same runs, since the rules are deterministic.
+
+**Since then (week 5).** These scenarios were studied to make the changes below, so the new numbers are not a blind test.
+
+- **Dates.** In 8 runs, all 37 missed date breaks had one cause: the models saw that the number was a date, then said DuckDB can't convert it. The schema diff now carries the exact SQL, with the unit read from the data. The rules go from 32 to 36 of 48; `qwen3:14b` fixes all 8 date breaks instead of 2 or 3, and gets 45/48, 12/12 and 6/6 on its own.
+- **The first false fix, and the hole behind it.** In that same run `qwen3:14b` filled 300 missing order dates with a plausible invented one, `COALESCE(created_at, '2026-11-01'::TIMESTAMP)`. The rule against made-up values only knew bare constants. Now any fallback that reads no column is refused, and whatever the SQL says, the sandbox refuses a raw table with fewer gaps than its source. Rerun 3 times on the nulls and duplicates breaks: 24/24 right, with the guards refusing invented values or deleted records in 10 of the 12 nulls runs. The model can't be trusted to follow "never invent data", so the platform enforces it.
+- **One option made the small model worse.** Letting the agent change several pipelines at once, `qwen3:8b` filled the option with junk and dropped from 45 to 42. It is now offered only when a broken table has several readers: 25/25 on the first 25 breaks of a rerun that was cut short, so the other 23 are still to be confirmed.
 
 **What each part of the agent adds** (`qwen3:14b`, 48 generated scenarios):
 
