@@ -27,9 +27,7 @@ If it fails, even in a downstream pipeline, your output is still wrong: read the
 4. As soon as an attempt passes, use the submit_fix tool with that attempt number. If it cannot be fixed, use the escalate tool.
 
 Rules:
-- Fix the failed pipeline itself whenever that is enough. Only if its data is right and a downstream pipeline's own SQL can't \
-handle it, or the briefing lists other readers of the broken table, change those pipelines in the same run_sandbox call with `also`. \
-The contract cannot change: make the data fit the contract.
+- Only the failed pipeline's transform can change. The contract cannot change: make the data fit the contract.
 - If the schema diff has `convert`, it is the exact SQL that turns a date sent as a number back into the contract's type: use it.
 - A raw pipeline reads its landed batch as `source`. Nested JSON objects are STRUCTs: use source."order"."id".
 - A warehouse pipeline may only read the tables it already reads.
@@ -57,9 +55,7 @@ TOOLS = [
     _fn("query_sample", f"Run one read-only DuckDB SELECT on copies of the data. At most {tools.SAMPLE_LIMIT} rows come back.",
         {"sql": {"type": "string"}}, ["sql"]),
     _fn("run_sandbox", "Test a new transform SQL for the failed pipeline, plus everything downstream, on copies of the data.",
-        {"transform": {"type": "string", "description": "the complete new SELECT"},
-         "also": {"type": "object", "additionalProperties": {"type": "string"},
-                  "description": "only if other downstream pipelines must change too: {pipeline id: its complete new SELECT}"}}, ["transform"]),
+        {"transform": {"type": "string", "description": "the complete new SELECT"}}, ["transform"]),
     _fn("submit_fix", "Finish with a fix that passed run_sandbox.",
         {"attempt": {"type": "integer", "description": "the passing run_sandbox attempt number"},
          "cause": {"type": "string", "enum": list(tools.CAUSES)},
@@ -70,6 +66,24 @@ TOOLS = [
         {"reason": {"type": "string"}, "cause": {"type": "string", "enum": list(tools.CAUSES)}}, ["reason"]),
 ]
 FINISH = {"submit_fix", "escalate"}
+ALSO = {"type": "object", "additionalProperties": {"type": "string"}, "description": "{pipeline id: its complete new SELECT} for every other reader"}
+
+
+def _readers(ctx) -> list[str]:
+    """Other pipelines that read the broken table and so need their own change (dbt raw tables only)."""
+    return [pid for pid, p in ctx.pipelines.items() if ctx.root != ctx.failed and pid != ctx.root and ctx.failed in p["depends_on"]]
+
+
+def _offered(ctx) -> list[dict]:
+    """The tools for the next turn. `also` only where it is needed: offered every time, qwen3:8b filled it with junk for
+    healthy pipelines in 27 of 62 attempts, and correct fixes were refused."""
+    if _exhausted(ctx):  # nothing left to test and nothing to submit: escalating is the only useful move
+        return [t for t in TOOLS if t["function"]["name"] == "escalate"]
+    if not _readers(ctx):
+        return TOOLS
+    offered = json.loads(json.dumps(TOOLS))
+    next(t for t in offered if t["function"]["name"] == "run_sandbox")["function"]["parameters"]["properties"]["also"] = ALSO
+    return offered
 
 
 def _submit_fix(ctx, attempt, cause, confidence, explanation):
@@ -165,8 +179,7 @@ def _briefing(ctx) -> str:
                           "columns_at_risk": len(impact["columns_at_risk"]), "owners": impact["owners"]}
     parts = [f"Incident: {_compact(incident)}", f"Failed pipeline: {_compact(tools.get_pipeline(ctx, ctx.failed))}",
              *([f"Fix goes in (run_sandbox replaces its transform; write Postgres SQL): {_compact(tools.get_pipeline(ctx, ctx.root))}"] if ctx.root != ctx.failed else []),
-             *(f"Also reads the broken table, so it needs its own change in `also`: {_compact(tools.get_pipeline(ctx, pid))}"
-               for pid, p in ctx.pipelines.items() if ctx.root != ctx.failed and pid != ctx.root and ctx.failed in p["depends_on"]),
+             *(f"Also reads the broken table, so change it in the same run_sandbox call, in `also`: {_compact(tools.get_pipeline(ctx, pid))}" for pid in _readers(ctx)),
              f"Schema diff: {_compact(tools.get_schema_diff(ctx, ctx.failed))}", f"Column profiles: {_compact(tools.get_profiles(ctx))}"]
     return "\n\n".join(parts)
 
@@ -184,8 +197,7 @@ def fix(ctx, chat=llm.chat) -> None:
     used, step, started = 0, 0, time.monotonic()
     while step < MAX_STEPS and used < MAX_TOKENS and time.monotonic() - started < MAX_SECONDS:
         step += 1
-        # nothing left to test and nothing to submit: escalating is the only useful move, so offer only that
-        message, tokens = chat(messages, [t for t in TOOLS if not _exhausted(ctx) or t["function"]["name"] == "escalate"])
+        message, tokens = chat(messages, _offered(ctx))
         used += tokens
         calls = message.get("tool_calls") or _text_call(message.get("content"))
         thought = message.get("content") or message.get("reasoning")  # thinking models may put it in its own field

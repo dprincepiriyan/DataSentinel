@@ -177,6 +177,14 @@ def test_tool_schemas_match_handlers():
     assert {t["function"]["name"] for t in agent.TOOLS} == set(agent.HANDLERS)
 
 
+def test_also_is_only_offered_when_the_broken_table_has_other_readers(env):
+    _, db, con = env
+    pipelines = {"raw": {"depends_on": []}, "a": {"depends_on": ["raw"]}, "b": {"depends_on": ["raw"]}}
+    offered = lambda ctx: any("also" in t["function"]["parameters"]["properties"] for t in agent._offered(ctx))  # noqa: E731
+    assert offered(tools.Context(1, "a", pipelines, con, db, failed="raw")) and not offered(tools.Context(1, "raw", pipelines, con, db))
+    assert "also" not in json.dumps([t for t in agent.TOOLS if t["function"]["name"] == "run_sandbox"])  # the shared schema is untouched
+
+
 def test_trailing_semicolon_and_wrong_type_hint(env):
     tz = "SELECT order_id, customer_id, status, currency, to_timestamp(created_at) AS created_at FROM source"
     model = ScriptedModel(
