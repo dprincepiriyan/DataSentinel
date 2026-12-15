@@ -84,13 +84,17 @@ def get_schema_diff(ctx, pipeline: str) -> dict:
     p = _pipeline(ctx, pipeline)
     run = _latest_run(ctx, pipeline)
     snap = run and ctx.db.execute("SELECT schema_json FROM schema_snapshots WHERE run_id = ?", (run["id"],)).fetchone()
-    read_as = {}
+    read_as, refs, table = {}, {}, None  # refs: how to read each raw column from table
     if run and run["batch_path"]:
+        table = f"{sql_str(run['batch_path'])} AS source"
         batch = detector.fields(ctx.con, sql_str(run["batch_path"]))
         observed = {name: typ for name, (typ, _) in batch.items()}
-        read_as = {"read_as": {name: f"source.{ref}" for name, (_, ref) in batch.items()}}  # the SQL for each field
+        refs = {name: f"source.{ref}" for name, (_, ref) in batch.items()}
+        read_as = {"read_as": refs}  # the SQL for each field
     elif snap:
         observed = json.loads(snap[0])
+        if p.get("_dbt") == "seed":
+            table, refs = p["target"], {c: detector.ident(c) for c in observed}
     else:
         return {"error": f"no schema recorded for {pipeline}'s latest run (it failed before producing output)"}
     columns = p.get("contract", {}).get("columns")
@@ -101,7 +105,12 @@ def get_schema_diff(ctx, pipeline: str) -> dict:
             """SELECT s.schema_json FROM schema_snapshots s JOIN runs r ON r.id = s.run_id
                WHERE r.pipeline = ? AND r.status = 'success' ORDER BY r.id DESC LIMIT 1""", (pipeline,)).fetchone()
         expected = json.loads(good[0]) if good else observed
-    return {"expected": expected, "observed": observed, "diff": detector.diff_schema(expected, observed), **read_as}
+    diff = detector.diff_schema(expected, observed)
+    # models see that a number is a date but don't know the function for it, so hand them the SQL
+    convert = {c: sql for c, (was, now) in diff["type_changed"].items() if c in refs and was in ("TIMESTAMP", "DATE") and now in ("INTEGER", "BIGINT")
+               and (sql := detector.epoch_sql(ctx.con, table, refs[c], was, postgres=bool(p.get("_dbt"))))}
+    # the important part first: long results are cut at the end
+    return {"diff": diff, **({"convert": convert} if convert else {}), "expected": expected, "observed": observed, **read_as}
 
 
 def get_profiles(ctx) -> dict:

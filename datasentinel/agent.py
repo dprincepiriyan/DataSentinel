@@ -28,6 +28,7 @@ If it fails, even in a downstream pipeline, your output is still wrong: read the
 
 Rules:
 - Only the failed pipeline's transform can change. The contract cannot change: make the data fit the contract.
+- If the schema diff has `convert`, it is the exact SQL that turns a date sent as a number back into the contract's type: use it.
 - A raw pipeline reads its landed batch as `source`. Nested JSON objects are STRUCTs: use source."order"."id".
 - A warehouse pipeline may only read the tables it already reads.
 - Never invent or guess data. If needed data is missing (empty source, column removed with no replacement, outage), escalate.

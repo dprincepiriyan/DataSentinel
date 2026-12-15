@@ -35,6 +35,22 @@ def _fields(con, query: str, prefix: str, path: str) -> dict[str, tuple[str, str
     return out
 
 
+def epoch_sql(con, table: str, ref: str, to: str, postgres: bool = False) -> str | None:
+    """SQL that turns a whole-number column back into a date or timestamp, or None if it is empty.
+
+    The unit comes from the data: for dates after 1973, seconds, milliseconds and microseconds since 1970 can't overlap.
+    """
+    largest = con.execute(f"SELECT max(abs(CAST({ref} AS HUGEINT))) FROM {table}").fetchone()[0]
+    if largest is None:
+        return None
+    per_second = 1 if largest < 1e11 else 1_000 if largest < 1e14 else 1_000_000
+    if postgres:
+        sql = f"to_timestamp({ref} / {per_second}.0) AT TIME ZONE 'UTC'"
+    else:
+        sql = f"make_timestamp(CAST({ref} AS BIGINT) * {1_000_000 // per_second})"
+    return f"CAST({sql} AS DATE)" if to == "DATE" else sql
+
+
 def diff_schema(expected: dict, observed: dict) -> dict:
     return {
         "removed": sorted(expected.keys() - observed.keys()),

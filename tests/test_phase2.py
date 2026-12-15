@@ -137,3 +137,15 @@ def test_rows_unique_by_several_columns_together(tmp_path):
     con.execute("INSERT INTO t VALUES ('P1', 'WH-EU')")
     (dup,) = [r for r in detector.check(con, db, p, "t")[1] if r["check"].startswith("unique")]
     assert dup == {"check": "unique:product_id+warehouse", "passed": False, "observed": "1 duplicates", "expected": "0 duplicates"}
+
+
+@pytest.mark.parametrize("per_second", [1, 1_000, 1_000_000])
+def test_dates_sent_as_numbers_are_read_in_the_right_unit(per_second):
+    import duckdb
+    from datetime import datetime
+    from datasentinel import detector
+    con = duckdb.connect()
+    con.execute(f"CREATE TABLE t AS SELECT 1793493300::BIGINT * {per_second} AS c UNION ALL SELECT NULL")
+    sql = detector.epoch_sql(con, "t", '"c"', "TIMESTAMP")
+    assert con.execute(f"SELECT max({sql}), count({sql}) FROM t").fetchone() == (datetime(2026, 11, 1, 0, 35), 1)
+    assert detector.epoch_sql(con, "(SELECT c FROM t WHERE c IS NULL)", "c", "DATE") is None  # an empty column says nothing

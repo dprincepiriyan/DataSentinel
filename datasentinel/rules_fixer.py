@@ -32,19 +32,13 @@ def _similarity(column: str, candidate: str) -> float:
                SequenceMatcher(None, column, candidate.replace(".", "_")).ratio())
 
 
-def _cast(expr: str, to: str, observed: str) -> str:
-    if to == "TIMESTAMP" and observed in ("BIGINT", "INTEGER"):
-        # shortcut: assumes epoch seconds, add a millisecond check if a source ever sends ms
-        return f"make_timestamp({expr} * 1000000)"
-    return f"CAST({expr} AS {to})"  # fails on a value that doesn't convert; TRY_CAST would silently empty it
-
-
-def build_mapping(contract: dict, diff: dict, observed: dict, read_as: dict) -> tuple[dict[str, str], list[str], float]:
-    """Return ({contract column: SQL expression}, unmapped columns, confidence)."""
+def build_mapping(contract: dict, diff: dict, observed: dict, read_as: dict, convert: dict) -> tuple[dict[str, str], list[str], float]:
+    """Return ({contract column: SQL expression}, unmapped columns, confidence). convert: SQL for dates sent as numbers."""
     exprs, confidence = {}, 1.0
     for col, spec in contract.items():
         if col in observed:
-            exprs[col] = read_as[col] if observed[col] == spec["type"] else _cast(read_as[col], spec["type"], observed[col])
+            # CAST fails on a value that doesn't convert; TRY_CAST would silently empty it
+            exprs[col] = read_as[col] if observed[col] == spec["type"] else convert.get(col) or f"CAST({read_as[col]} AS {spec['type']})"
     pairs = sorted(((_similarity(col, cand), col, cand) for col in diff["removed"] if col in contract
                     for cand, typ in diff["added"].items() if typ == contract[col]["type"]), reverse=True)
     used = set()
@@ -68,7 +62,7 @@ def fix(ctx, then=None) -> None:
         return
     schema = tools.get_schema_diff(ctx, ctx.failed)
     read_as = schema.get("read_as") or {c: ident(c) for c in schema["observed"]}  # a dbt raw table is read by its column names
-    exprs, unmapped, confidence = build_mapping(contract, schema["diff"], schema["observed"], read_as)
+    exprs, unmapped, confidence = build_mapping(contract, schema["diff"], schema["observed"], read_as, schema.get("convert", {}))
     if unmapped:
         (then or tools.escalate)(ctx, f"no replacement found for {', '.join(unmapped)}: {incident['error']}", cause)
         return
