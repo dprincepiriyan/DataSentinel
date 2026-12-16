@@ -20,14 +20,16 @@ URL = "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_{}.parque
 # shortcut: January and July of every year plus the first half of 2020 (about 6 GB to download); every month is about
 # 33 GB, worth doing where downloads are fast, such as Colab
 MONTHS = sorted({f"{y}-{m}" for y in range(2009, 2026) for m in ("01", "07")} | {f"2020-{m:02d}" for m in range(2, 7)})
+# the recovery after the lockdown, month by month: never replayed before the drift checks were final (about 1 GB more)
+RECOVERY = [m for y in (2020, 2021, 2022) for m in (f"{y}-{n:02d}" for n in range(1, 13)) if m > "2020-06" and m not in MONTHS]
 PAUSE = 20     # seconds between files: the server blocks clients that download too fast
 SAMPLE = 1000  # keep 1 row in this many: small enough to replay quickly, and row counts keep their real proportions
 
 
-def prepare(out: Path) -> None:
+def prepare(out: Path, months: list[str] = MONTHS) -> None:
     out.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect()
-    for month in MONTHS:
+    for month in months:
         path = out / f"yellow_{month}.parquet"
         if path.exists():
             continue
@@ -104,5 +106,6 @@ if __name__ == "__main__":
     parser.add_argument("--out", default="data/nyc_taxi/samples", type=Path)
     parser.add_argument("--pipelines", default="data/nyc_taxi/pipelines", type=Path)
     parser.add_argument("--drop", default="data/nyc_taxi/drop/yellow_trips.parquet", type=Path, help="where the monthly file arrives")
+    parser.add_argument("--recovery", action="store_true", help="prepare: also every month from mid-2020 to 2022")
     args = parser.parse_args()
-    prepare(args.out) if args.command == "prepare" else onboard(args.pipelines, args.drop)
+    prepare(args.out, MONTHS + RECOVERY * args.recovery) if args.command == "prepare" else onboard(args.pipelines, args.drop)

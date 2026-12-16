@@ -104,6 +104,22 @@ def test_drift_of_a_negative_average(monkeypatch, value, passed):
     assert detector._drift(None, "p", "mean:balance", value, detector.MEAN_BAND)["passed"] is passed
 
 
+@pytest.mark.parametrize("value, passed", [(1372, True), (2500, True), (3500, False), (250, False)])
+def test_volume_climbing_back_after_a_collapse_is_not_drift(monkeypatch, value, passed):
+    monkeypatch.setattr(detector, "_history", lambda *args: [1300, 805, 566, 375, 254])  # newest first: the median is still 566
+    assert detector._drift(None, "p", "volume", value, detector.VOLUME_BAND)["passed"] is passed
+
+
+@pytest.mark.parametrize("tolls, passed", [([0] * 95 + [10] * 5, True), ([10] * 100, False), ([1000] * 5 + [0] * 95, False)])
+def test_an_average_moved_by_a_few_rows_is_not_drift(tolls, passed):
+    db, con = store.connect(":memory:"), duckdb.connect()
+    p = {"id": "p", "contract": {"columns": {"tolls": {"type": "DOUBLE"}}}}
+    run = db.execute("INSERT INTO runs (pipeline, version, status, started_at) VALUES ('p', 1, 'success', 'x')").lastrowid
+    db.execute("INSERT INTO check_results (run_id, check_name, passed, observed, expected) VALUES (?, 'mean:tolls', 1, 0.15, '')", (run,))
+    con.execute("CREATE TABLE t AS SELECT unnest(?::DOUBLE[]) AS tolls", [tolls])  # all three averages are above the limit of 0.45
+    assert {r["check"]: r["passed"] for r in detector.check(con, db, p, "t")[1]}["mean:tolls"] is passed
+
+
 def test_pipeline_without_contract_uses_last_good_schema(env):
     cycle(env)
     pipelines = registry.load(env[0] / "pipelines")
