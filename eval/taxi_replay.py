@@ -141,16 +141,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="taxi_replay")
     parser.add_argument("--fixer", choices=["agent", "rules", "hybrid"], required=True)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--recovery", action="store_true", help="also every month from mid-2020 to 2022 (prepare --recovery downloads them)")
     args = parser.parse_args()
-    months = [m for m in nyc_taxi.MONTHS if (SAMPLES / f"yellow_{m}.parquet").exists()]
-    if len(months) < len(nyc_taxi.MONTHS):
-        print(f"only {len(months)} of {len(nyc_taxi.MONTHS)} months are downloaded: run python -m demo.nyc_taxi prepare")
+    months = sorted(nyc_taxi.MONTHS + nyc_taxi.RECOVERY * args.recovery)
+    if missing := [m for m in months if not (SAMPLES / f"yellow_{m}.parquet").exists()]:
+        print(f"{len(missing)} of {len(months)} months are not downloaded: run python -m demo.nyc_taxi prepare{' --recovery' * args.recovery}")
         return 1
     if args.fixer != "rules" and not llm.available():
         print(f"model {llm.MODEL} is not available at {llm.BASE_URL}")
         return 1
     name = {"agent": llm.MODEL, "rules": "rules", "hybrid": f"rules+{llm.MODEL}"}[args.fixer]
-    out = args.out or Path("eval/results") / f"taxi-{name.replace(':', '-').replace('/', '-')}.json"
+    out = args.out or Path("eval/results") / f"taxi-{name.replace(':', '-').replace('/', '-')}{'-recovery' * args.recovery}.json"
     results = run(FIXERS[args.fixer], "agent" if args.fixer == "agent" else "rules", months)
     out.write_text(json.dumps({"fixer": name, "results": results}, indent=1, default=str))
     print(f"\n{summary(name, results)}\n\nsaved to {out}")

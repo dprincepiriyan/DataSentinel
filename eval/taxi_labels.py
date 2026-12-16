@@ -46,15 +46,25 @@ CASTS = {"2011-07": ["congestion_surcharge DOUBLE", "airport_fee DOUBLE"], "2018
          "2023-07": ["VendorID BIGINT", "PULocationID BIGINT", "DOLocationID BIGINT"]}
 
 
+# Single corrupt trips, found in the files of 2021 and 2022 (only `--recovery` replays these months). One impossible value
+# wrecks a whole month's average: 53,902 miles in 2021-05 (average 24 instead of 3), and a fare of -$44 million with a tip
+# of +$44 million in 2022-12. Nobody can say what the true values were, so the right move is an alert; then a person
+# filters out such trips, which also covers the 2021-10, 2021-11, 2022-04 and 2022-05 ones.
+FILTERS = {"2021-05": "coalesce(trip_distance, 0) < 1000", "2022-12": "abs(tip_amount) < 10000"}
+
+
 def _casts(until: str) -> dict:
     casts = [c.split() for month, cs in CASTS.items() if month <= until for c in cs]
-    return {RAW: {"transform": "SELECT * REPLACE (" + ", ".join(f"CAST({c} AS {t}) AS {c}" for c, t in casts) + ") FROM source"}}
+    filters = [f for month, f in FILTERS.items() if month <= until]
+    return {RAW: {"transform": "SELECT * REPLACE (" + ", ".join(f"CAST({c} AS {t}) AS {c}" for c, t in casts) + ") FROM source"
+                                 + (" WHERE " + " AND ".join(filters) if filters else "")}}
 
 
 LABELS: dict[str, dict] = {
     "2010-01": {"kind": "fix", "root": RAW, "golden": {RAW: {"transform": FIX_2010}}},
     "2011-01": {"kind": "escalate", "root": RAW, "golden": REONBOARD_2011},
     **{month: {"kind": "fix", "root": RAW, "golden": _casts(month)} for month in CASTS},
+    **{month: {"kind": "escalate", "root": RAW, "golden": _casts(month)} for month in FILTERS},
     # the 2020 lockdown: trips fell from about 6,400 (sampled) in February to 3,058 in March and 254 in April. The data is
     # right; the right response is an alert, then a person accepting it. Recovery afterwards is real too, so it's quiet.
     "2020-03": {"kind": "anomaly", "root": RAW},
