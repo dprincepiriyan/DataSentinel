@@ -1,7 +1,6 @@
 """Schema drift and data quality checks on a pipeline's output, run before it is loaded."""
 import json
 from datetime import datetime, timezone
-from math import isfinite
 from statistics import median
 
 HISTORY = 7                 # good runs to compare against
@@ -85,7 +84,7 @@ def _history(db, pipeline: str, check: str) -> list[float]:
 
 
 def _drift(db, pipeline, check, value, band, error=0.0) -> dict:
-    """error: the value's standard error; only a value out of the band by more than two of them can't be chance."""
+    """error: the value's standard error. Being out of the band by less than two of them can be chance."""
     past = _history(db, pipeline, check)
     base = median(past) if past else None
     if value is None or not base:
@@ -93,7 +92,8 @@ def _drift(db, pipeline, check, value, band, error=0.0) -> dict:
     low, high = sorted((base * band[0], base * band[1]))  # a negative average turns the limits around
     if check == "volume":  # or near the last good run: in a steady climb or fall, such as after a lockdown, the median lags far behind
         low, high = min(low, past[0] * band[0]), max(high, past[0] * band[1])
-    margin = 2 * error if isfinite(error) else 0
+    # an error over a third of the average means a few rows make it: perhaps one corrupt value, so no benefit of the doubt
+    margin = 2 * error if error < abs(value) / 3 else 0
     return {"check": check, "passed": low - margin <= value <= high + margin, "observed": round(value, 4),
             "expected": f"between {low:.4g} and {high:.4g} (median of last {len(past)} good runs: {base:.4g})"}
 

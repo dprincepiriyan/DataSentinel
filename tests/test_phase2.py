@@ -110,13 +110,13 @@ def test_volume_climbing_back_after_a_collapse_is_not_drift(monkeypatch, value, 
     assert detector._drift(None, "p", "volume", value, detector.VOLUME_BAND)["passed"] is passed
 
 
-@pytest.mark.parametrize("tolls, passed", [([0] * 95 + [10] * 5, True), ([10] * 100, False), ([1000] * 5 + [0] * 95, False)])
+@pytest.mark.parametrize("tolls, passed", [([0] * 380 + [10] * 20, True), ([10] * 400, False), ([0] * 399 + [5000], False)])
 def test_an_average_moved_by_a_few_rows_is_not_drift(tolls, passed):
     db, con = store.connect(":memory:"), duckdb.connect()
     p = {"id": "p", "contract": {"columns": {"tolls": {"type": "DOUBLE"}}}}
     run = db.execute("INSERT INTO runs (pipeline, version, status, started_at) VALUES ('p', 1, 'success', 'x')").lastrowid
     db.execute("INSERT INTO check_results (run_id, check_name, passed, observed, expected) VALUES (?, 'mean:tolls', 1, 0.15, '')", (run,))
-    con.execute("CREATE TABLE t AS SELECT unnest(?::DOUBLE[]) AS tolls", [tolls])  # all three averages are above the limit of 0.45
+    con.execute("CREATE TABLE t AS SELECT unnest(?::DOUBLE[]) AS tolls", [tolls])  # all three averages are above the limit of 0.45; the last is one corrupt value
     assert {r["check"]: r["passed"] for r in detector.check(con, db, p, "t")[1]}["mean:tolls"] is passed
 
 

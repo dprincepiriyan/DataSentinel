@@ -138,13 +138,25 @@ The scenarios above are synthetic. To test DataSentinel on changes nobody made u
 
 - **Real changes handled right: 6 of 7 for the rules and each agent alone, 7 of 7 for rules-then-agent. Wrong fixes: 0.**
 - **2010 is where they differ.** The rules can't match `Start_Lon` to `pickup_longitude`. Both models mapped every renamed column, and `qwen3:14b` added the right casts on its second try. The sandbox then showed the payment report collapsing to one row, because of the truncated codes, and both models escalated with sandbox runs to spare, without looking at the payment values. The sandbox kept a half-right fix from shipping. After that run, a failed attempt started to list the values that differ from the last good data (`Payment_Type` was `CASH`, now `CAS`); with it, the agent fixed 2010 too. \*So 2010 is not a blind test of that change; the held-out and generated scenarios above are.
-- **False alarms: 5 in 32 months where the labels say nothing changed**, the same for every fixer because they come from the checks. Two point at real fee changes the labels missed: New York's congestion surcharge in 2019, and the improvement surcharge rising from $0.30 to $1.00 in December 2022. Two are the recovery after the lockdown, when trips doubled. One comes from the small sample (375 trips in May 2020 make the average toll jumpy).
+- **False alarms: 5 in 32 months where the labels say nothing changed**, the same for every fixer because they come from the checks. Two point at real fee changes the labels missed: New York's congestion surcharge in 2019, and the improvement surcharge rising from $0.30 to $1.00 in December 2022. Two are the recovery after the lockdown, when trips doubled. One comes from the small sample (375 trips in May 2020 make the average toll jumpy). Week 5 brings it down to 3, below.
+
+**Fewer false alarms without looking away (week 5).** The row count may now also be near the last good run, because after a collapse the median lags behind a steady recovery. An average that is out of its range by less than two standard errors counts as chance. Those rules were written with the months above in view, so they were tested on 25 more: every other month of the recovery, mid-2020 to 2022, labelled and committed before the first run.
+
+| Rules fixer | Before | First version | Now |
+|---|---|---|---|
+| False alarms, original 39 months | 5 | 3 | **3** |
+| False alarms, 64 months with the new ones | 5 | 4 | **3** |
+| Real problems handled right, 64 months | 8/9 | **6/9** | **8/9** |
+
+The blind test caught a mistake in the first version. The city's files hold single corrupt trips: one of 53,902 miles in May 2021, and one in December 2022 with a fare of -$44 million and a tip of +$44 million. One absurd value makes an average look uncertain, so the new rule excused it. Now an average that rests on a few rows gets no benefit of the doubt, and both are caught; the last column is therefore no longer a blind result. Of the 3 alarms left in the 64 months, one is the 2019 fee change, one is three trips dated 2002 that the labels missed, and one follows from accepting those. `eval/drift_recall.py` breaks the real months on purpose to check the other side: every amount ×100 or ÷100 is still caught (462 of 462). For row counts the price is small: 80% of rows missing is caught in 31 of 33 months (32 before).
 
 The replay found two things the synthetic tests never could. The date check compared with the median of past runs, which lags behind on pipelines that run rarely; it now compares with the last good run. And one real change, such as a lockdown, made every later run fail its drift checks forever; a person can now accept an escalated drift incident as the new normal, and the checks of that pipeline and everything downstream restart from it.
 
 ```bash
 python -m demo.nyc_taxi prepare            # one-off: downloads about 6 GB, keeps a 0.1% sample (about 2 MB)
 python -m eval.taxi_replay --fixer rules   # about a minute; --fixer agent takes 30 to 40 minutes on an L4
+python -m demo.nyc_taxi prepare --recovery # the 25 recovery months, about 1 GB more; then --recovery in the replay too
+python -m eval.drift_recall                # are real breaks still caught?
 ```
 
 The warehouse is `data/warehouse.duckdb` (schemas `raw`, `staging`, `marts`). Run history and pipeline versions are in `data/state.db`.
