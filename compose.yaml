@@ -1,0 +1,36 @@
+# docker compose up --build, then once: docker compose run --rm ui python -m datasentinel.api adduser yourname
+# UI on http://localhost:8000, fake sources on :9000 (curl -X POST localhost:9000/admin/break/rename_field).
+# The agent uses Ollama on this machine if it runs (OLLAMA_HOST=0.0.0.0 ollama serve), otherwise the rules fixer.
+services:
+  sources:
+    build: .
+    image: datasentinel
+    command: uvicorn demo.mock_sources:app --host 0.0.0.0 --port 9000
+    ports: ["127.0.0.1:9000:9000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/docs')"]
+      interval: 2s
+  worker:
+    build: .
+    image: datasentinel
+    # first start only: write the demo pipelines, pointed at the sources container; later starts keep deployed fixes
+    command: sh -c '[ -e pipelines/raw_orders.yaml ] || python -m demo.generate --api http://sources:9000; exec python -m datasentinel'
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-qwen3:8b}
+      PYTHONUNBUFFERED: "1"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [data:/app/data, pipelines:/app/pipelines]
+    depends_on:
+      sources: {condition: service_healthy}
+    restart: unless-stopped
+  ui:
+    build: .
+    image: datasentinel
+    command: uvicorn datasentinel.api:app --host 0.0.0.0 --port 8000
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: [data:/app/data, pipelines:/app/pipelines]
+    restart: unless-stopped
+volumes:
+  data:
+  pipelines:

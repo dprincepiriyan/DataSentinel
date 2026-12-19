@@ -1,0 +1,13 @@
+.git
+.venv
+.venv-dbt
+data
+pipelines
+resume
+eval/results
+*.zip
+CLAUDE.md
+**/__pycache__
+.pytest_cache
+demo/jaffle_shop/target
+demo/jaffle_shop/logs

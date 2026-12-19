@@ -122,6 +122,8 @@ An LLM tool-use loop that owns an incident from `IMPACT_ASSESSED` until it reque
 
 The first message is a **briefing**: the incident (failed checks, error, impact summary), whether the pipeline's SQL changed since its last good run (and the SQL that worked, if so), its definition, its schema diff, and **column profiles** of the last good data, the failed data and the input tables. Values 100 times larger, or `inr` next to `INR`, are then visible before the first tool call.
 
+**Sensitive data.** A contract can mark a column `sensitive: true` (the demo marks customer names and emails). In everything the agent sees, profiles, samples and its own test output, such a column shows only its shape: `Asha.Rao@mail.com` becomes `Xxxx.Xxx@xxxx.xxx`. Capitals, cut-off codes or a number where a date belongs stay visible, identities don't. Copies for `query_sample` are shaped before the model's SQL runs, so an alias or `upper()` can't get around it. Any email address left in a tool result is replaced with `[email]`, in case no contract marked it. Columns are matched by name across the root and what it reads, so a sensitive column renamed further down isn't covered. A hosted model would see only what a local one does; the default is still a local model, so nothing leaves the machine.
+
 **Tools** (`agent.py` holds the JSON schemas, over the functions in `tools.py`):
 
 | Tool | Does | Side effects |

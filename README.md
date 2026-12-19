@@ -39,6 +39,16 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/pytest                           # tests
 ```
 
+Or everything in Docker (fake sources, worker and UI; your data stays in Docker volumes):
+
+```bash
+docker compose up --build -d
+docker compose run --rm ui python -m datasentinel.api adduser yourname   # once
+docker compose logs -f worker              # UI on http://localhost:8000
+```
+
+The agent uses Ollama on the host if it is reachable (`OLLAMA_HOST=0.0.0.0 ollama serve`), otherwise the rules fixer. What to do when something goes wrong in operation is in the [runbook](docs/runbook.md).
+
 ### Break a source
 
 ```bash
