@@ -113,11 +113,21 @@ def get_schema_diff(ctx, pipeline: str) -> dict:
     return {"diff": diff, **({"convert": convert} if convert else {}), "expected": expected, "observed": observed, **read_as}
 
 
+def sensitive(ctx) -> set[str]:
+    """Columns marked sensitive in the contracts of the root and everything it reads: the model only sees their shape.
+
+    shortcut: matched by name, so a sensitive column renamed further down is not covered; follow column lineage if that matters.
+    """
+    return {c for pid in [ctx.root, *lineage.upstream(ctx.pipelines, ctx.root)]
+            for c, spec in ctx.pipelines[pid].get("contract", {}).get("columns", {}).items() if spec.get("sensitive")}
+
+
 def get_profiles(ctx) -> dict:
     """Column profiles of the root's last good and failed data, and of the tables a warehouse pipeline reads."""
     tables = _sample_tables(ctx)
     inputs = [ctx.pipelines[d]["target"] for d in ctx.pipelines[ctx.root]["depends_on"]]
-    return {name: detector.profile(ctx.con, tables[name]) for name in ["last_good", "quarantined", *inputs] if name in tables}
+    return {name: detector.shape_profile(detector.profile(ctx.con, tables[name]), sensitive(ctx))
+            for name in ["last_good", "quarantined", *inputs] if name in tables}
 
 
 def query_sample(ctx, sql: str) -> dict:
@@ -130,7 +140,8 @@ def query_sample(ctx, sql: str) -> dict:
     if len(statements) != 1 or not isinstance(statements[0], exp.Query):
         raise ToolError("only a single SELECT query is allowed")
     if ctx._sample_ws is None:
-        ctx._sample_ws = sandbox.workspace(ctx.con, _sample_tables(ctx))
+        hidden = sensitive(ctx)
+        ctx._sample_ws = sandbox.workspace(ctx.con, {name: _shaped(ctx.con, t, hidden) for name, t in _sample_tables(ctx).items()})
     try:
         with sandbox.time_limit(ctx._sample_ws):
             # a trailing ; would end the wrapped query early
@@ -138,6 +149,12 @@ def query_sample(ctx, sql: str) -> dict:
             return {"columns": [d[0] for d in cur.description], "rows": [list(map(_plain, r)) for r in cur.fetchall()]}
     except Exception as e:
         raise ToolError(f"{type(e).__name__}: {e}") from None
+
+
+def _shaped(con, relation: str, columns: set[str]) -> str:
+    """The relation with these columns shaped (they become text)."""
+    present = [c for c in detector.schema(con, relation) if c in columns]  # nested fields are flattened as a.b: top-level only
+    return f"(SELECT * REPLACE ({', '.join(f'{detector.shape_sql(detector.ident(c))} AS {detector.ident(c)}' for c in present)}) FROM {relation})" if present else relation
 
 
 def _plain(value):

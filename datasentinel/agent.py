@@ -1,6 +1,7 @@
 """LLM remediation agent: a tool-use loop over tools.py. The tools, not the model, enforce every safety rule."""
 import ast
 import json
+import re
 import time
 
 from . import detector, llm, rules_fixer, sandbox, store, tools
@@ -10,6 +11,7 @@ MAX_SANDBOX_RUNS = 6
 MAX_TOKENS = 80_000
 MAX_SECONDS = 900        # the worker waits while the agent thinks
 MAX_RESULT_CHARS = 4000  # keep tool results small: small local models have small context windows
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 SYSTEM = """You are a data reliability engineer. A data pipeline failed its quality checks: its output was quarantined \
 and every pipeline downstream of it is paused. Fix it by rewriting the transform SQL of the failed pipeline, or escalate.
@@ -121,7 +123,7 @@ def _run_sandbox(ctx, transform, also=None):
     # small models read "TIMESTAMP -> TIMESTAMP WITH TIME ZONE" as a dead end rather than a missing cast
     hint = {"hint": "a column came out as the wrong type: wrap the whole expression in CAST(... AS <the type before ->>)"} \
         if failed and any("type changed" in f for f in failed["failures"]) else {}
-    output = tested[0].get("profile") if tested else None
+    output = tested[0].get("profile") and detector.shape_profile(tested[0]["profile"], tools.sensitive(ctx)) if tested else None
     changed = _values_changed(ctx, output) if failed and output else {}
     return {**hint, "attempt": attempt, "passed": False, "runs_left": MAX_SANDBOX_RUNS - attempt,
             **({"failed_pipeline": failed["id"], "failures": failed["failures"]} if failed else {"error": report["error"]}),
@@ -137,7 +139,7 @@ def _values_changed(ctx, output: dict) -> dict:
     p = ctx.pipelines[ctx.root]
     if p.get("_dbt"):  # a staging view shows live data, not a last good copy
         return {}
-    good = detector.profile(ctx.con, p["target"]) if p["target"] in sandbox.existing_tables(ctx.con) else {}
+    good = detector.shape_profile(detector.profile(ctx.con, p["target"]), tools.sensitive(ctx)) if p["target"] in sandbox.existing_tables(ctx.con) else {}
     return {c: {"last_good": g["values"], "your_output": output[c]["values"]} for c, g in good.items()
             if "values" in g and "values" in output.get(c, {}) and set(g["values"]) != set(output[c]["values"])}
 
@@ -153,7 +155,8 @@ HANDLERS = {
 
 
 def _compact(value) -> str:
-    text = json.dumps(value, default=str)
+    """A tool result as the model sees it: email addresses left in it are hidden, in case no contract marked them sensitive."""
+    text = EMAIL.sub("[email]", json.dumps(value, default=str))
     return text if len(text) <= MAX_RESULT_CHARS else text[:MAX_RESULT_CHARS] + " ...(truncated)"
 
 

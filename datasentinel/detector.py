@@ -51,6 +51,28 @@ def epoch_sql(con, table: str, ref: str, to: str, postgres: bool = False) -> str
     return f"CAST({sql} AS DATE)" if to == "DATE" else sql
 
 
+def shape(text: str) -> str:
+    """What a value looks like, not what it says: letters become X or x, digits 9 (Asha.Rao@mail.com -> Xxxx.Xxx@xxxx.xxx).
+
+    For sensitive columns: enough to see capitals, cut-off codes or a number where a date should be, not who anyone is.
+    """
+    return "".join("9" if c.isnumeric() else ("X" if c.isupper() else "x") if c.isalpha() else c for c in text)
+
+
+def shape_sql(ref: str) -> str:
+    """shape() in SQL."""
+    # other letters first (letters that are not upper case), or the X just written would be turned into x
+    letters = f"regexp_replace(regexp_replace(CAST({ref} AS VARCHAR), '[^\\P{{L}}\\p{{Lu}}]', 'x', 'g'), '\\p{{Lu}}', 'X', 'g')"
+    return f"regexp_replace({letters}, '\\p{{N}}', '9', 'g')"
+
+
+def shape_profile(profile: dict, columns: set[str]) -> dict:
+    """A profile with the values of these columns shaped."""
+    def hide(stats):
+        return {k: list(dict.fromkeys(map(shape, v))) if k == "values" else shape(v) if k in ("min", "max", "avg") else v for k, v in stats.items()}
+    return {c: hide(stats) if c in columns else stats for c, stats in profile.items()}
+
+
 def diff_schema(expected: dict, observed: dict) -> dict:
     return {
         "removed": sorted(expected.keys() - observed.keys()),

@@ -14,9 +14,11 @@ contract:
       unique: true
     name:
       type: VARCHAR
+      sensitive: true
     email:
       type: VARCHAR
       not_null: true
+      sensitive: true
     region:
       type: VARCHAR
       not_null: true

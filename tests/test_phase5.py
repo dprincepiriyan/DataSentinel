@@ -237,3 +237,15 @@ def test_values_are_compared_with_the_last_good_output_not_the_input(env, monkey
     _, steps = run_agent(env, "rename_field", model)
     result = json.loads(steps[0]["output_json"])
     assert result["passed"] is False and "method" not in result.get("values_differ_from_last_good", {})
+
+
+def test_the_model_sees_only_the_shape_of_sensitive_values(env):
+    path, db, con = env
+    cycle(env)
+    ctx = tools.Context(1, "stg_customers", registry.load(path / "pipelines"), con, db)
+    seen = agent._compact([tools.get_profiles(ctx), tools.query_sample(ctx, "SELECT * FROM raw.customers"),
+                           tools.query_sample(ctx, "SELECT name AS n, upper(email) FROM last_good")])
+    assert "Customer" not in seen and "example.com" not in seen and "CUSTOMER" not in seen
+    assert "Xxxxxxxx 9" in seen  # the shape stays: Customer 1
+    assert "bronze" in seen  # columns not marked sensitive are untouched
+    assert agent._compact({"note": "write to ravi.k@corp.example.org"}) == '{"note": "write to [email]"}'  # unmarked emails too

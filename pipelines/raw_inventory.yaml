@@ -21,3 +21,6 @@ contract:
       type: BIGINT
       not_null: true
       min: 0
+  unique:
+  - product_id
+  - warehouse

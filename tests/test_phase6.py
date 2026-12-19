@@ -349,7 +349,7 @@ def test_a_failed_acceptance_brings_the_drift_checks_back(env, ui):
     path, db, con = env
     broken(env, "volume_drop")
     assert ui.post("/api/incidents/1/accept").status_code == 200
-    file = next((path / "landing" / "raw_orders").glob("*"))  # the accepted batch turns out to hold nulls too
+    file = db.execute("SELECT r.batch_path FROM acceptances a JOIN runs r ON r.id = a.run_id").fetchone()[0]  # the accepted batch turns out to hold nulls too
     con.execute(f"COPY (SELECT * REPLACE (NULL AS customer_id) FROM '{file}') TO '{file}' (FORMAT json, ARRAY true)")
     step(env)
     assert ui.get("/api/incidents/1").json()["acceptance"]["result"].startswith("still failing")

@@ -28,7 +28,7 @@ TEXT = {"type": "VARCHAR"}
 MONEY = {"type": "DOUBLE", "not_null": True, "min": 0}
 TS = {"type": "TIMESTAMP", "not_null": True}
 CONTRACTS = {  # pipeline id: expected columns (DuckDB types) and rules; checked on every batch before it is loaded
-    "raw_customers": {"customer_id": KEY, "name": TEXT, "email": REF, "region": {**REF, "accepted": list(REGIONS)},
+    "raw_customers": {"customer_id": KEY, "name": {**TEXT, "sensitive": True}, "email": {**REF, "sensitive": True}, "region": {**REF, "accepted": list(REGIONS)},
                       "tier": {**REF, "accepted": ["bronze", "silver", "gold"]}, "signup_date": {"type": "DATE", "not_null": True}},
     "raw_orders": {"order_id": KEY, "customer_id": REF, "status": {**REF, "accepted": ["placed", "shipped", "delivered", "cancelled"]},
                    "currency": REF, "created_at": TS},
