@@ -1,5 +1,7 @@
 # DataSentinel
 
+[![tests](https://github.com/dprincepiriyan/DataSentinel/actions/workflows/tests.yml/badge.svg)](https://github.com/dprincepiriyan/DataSentinel/actions/workflows/tests.yml)
+
 An autonomous data engineering platform. It watches data pipelines, detects schema and data quality problems, and uses an LLM agent to diagnose them, write fixes, test them on sample data and recover the failed workflows, with human approval where it's required.
 
 ![Payment amounts suddenly arrive in cents: DataSentinel quarantines them and pauses 2 downstream pipelines, the agent works out the unit change, writes amount / 100, tests it on the whole chain, and everything recovers once a person approves](docs/demo.gif)
