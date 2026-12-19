@@ -56,6 +56,7 @@ Other breaks: `nest_fields`, `type_change`, `drop_column`, `cents`, `empty`, `du
 
 ```bash
 # terminal 3: incident UI on http://localhost:8000
+.venv/bin/python -m datasentinel.api adduser yourname   # once: who may sign in and approve
 .venv/bin/uvicorn datasentinel.api:app --port 8000
 ```
 

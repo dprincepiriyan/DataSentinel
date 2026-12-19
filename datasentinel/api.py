@@ -1,28 +1,63 @@
 """Incident UI and approvals:  uvicorn datasentinel.api:app --port 8000
 
 Reads the platform state and records decisions. The worker (python -m datasentinel) does the deploying.
-shortcut: no login, the reviewer types their name, so keep it on localhost; add real auth before exposing it
+Everyone signs in (python -m datasentinel.api adduser NAME), and each decision is recorded under that name.
+shortcut: HTTP Basic sign-in, so serve it over HTTPS (a reverse proxy) beyond localhost; no roles, no lockout after failed tries
 """
 import difflib
+import getpass
+import hashlib
+import hmac
 import json
 import os
+import secrets
+import sys
 from contextlib import closing
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import yaml
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, StringConstraints
 
 from . import detector, patches, store
 
 DATA = Path(os.environ.get("DATASENTINEL_DATA", "data"))
+HOSTS = os.environ.get("DATASENTINEL_HOSTS", "localhost,127.0.0.1").split(",")  # the names this UI is reached by
 
-app = FastAPI(title="DataSentinel")
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+def _hash(password: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+def add_user(name: str, password: str) -> None:
+    """Add a reviewer, or set a new password for one: DATA/users holds name:salt:scrypt hash, never the password."""
+    if not name or ":" in name or len(name) > 100 or len(password) < 8:
+        raise ValueError("the name must be 1-100 characters without ':', the password at least 8 characters")
+    path = DATA / "users"
+    lines = [l for l in (path.read_text().splitlines() if path.exists() else []) if l.split(":")[0] != name]
+    salt = secrets.token_bytes(16)
+    DATA.mkdir(exist_ok=True)
+    path.write_text("\n".join([*lines, f"{name}:{salt.hex()}:{_hash(password, salt).hex()}"]) + "\n")
+    path.chmod(0o600)
+
+
+def _user(credentials: HTTPBasicCredentials = Depends(HTTPBasic(realm="DataSentinel"))) -> str:
+    path = DATA / "users"
+    users = {n: (bytes.fromhex(salt), bytes.fromhex(h)) for n, salt, h in
+             (line.split(":") for line in (path.read_text().splitlines() if path.exists() else []) if line)}
+    salt, expected = users.get(credentials.username, (b"unknown user", b""))  # hash anyway, so timing doesn't reveal names
+    if not hmac.compare_digest(_hash(credentials.password, salt), expected):
+        raise HTTPException(401, "wrong name or password", headers={"WWW-Authenticate": 'Basic realm="DataSentinel"'})
+    return credentials.username
+
+
+app = FastAPI(title="DataSentinel", dependencies=[Depends(_user)])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
 
 
 def _db():
@@ -83,9 +118,13 @@ def incident(incident_id: int) -> dict:
         }
 
 
+@app.get("/api/me")
+def me(user: str = Depends(_user)) -> dict:
+    return {"name": user}
+
+
 class Decision(BaseModel):
     decision: Literal["approved", "rejected"]
-    by: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     comment: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
 
 
@@ -96,25 +135,21 @@ def _same_site(request: Request) -> None:
 
 
 @app.post("/api/fixes/{fix_id}/decision")
-def decide(fix_id: int, body: Decision, request: Request) -> dict:
+def decide(fix_id: int, body: Decision, request: Request, user: str = Depends(_user)) -> dict:
     _same_site(request)
     with _db() as db, db:
         done = db.execute(
             """UPDATE approvals SET decision = ?, decided_by = ?, comment = ?, decided_at = ?
                WHERE fix_id = ? AND decision IS NULL AND EXISTS (
                    SELECT 1 FROM fixes f JOIN incidents i ON i.id = f.incident_id WHERE f.id = fix_id AND i.state = 'AWAITING_APPROVAL')""",
-            (body.decision, body.by, body.comment, store.now(), fix_id)).rowcount
+            (body.decision, user, body.comment, store.now(), fix_id)).rowcount
     if not done:
         raise HTTPException(409, "this fix is not waiting for a decision")
     return {"recorded": body.decision}
 
 
-class Acceptance(BaseModel):
-    by: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-
-
 @app.post("/api/incidents/{incident_id}/accept")
-def accept(incident_id: int, body: Acceptance, request: Request) -> dict:
+def accept(incident_id: int, request: Request, user: str = Depends(_user)) -> dict:
     """The quarantined data is right after all (a real drop or jump): load it and restart the drift history from it."""
     _same_site(request)
     with _db() as db, db:
@@ -125,6 +160,16 @@ def accept(incident_id: int, body: Acceptance, request: Request) -> dict:
             raise HTTPException(409, "only an escalated incident where nothing but drift checks failed can be accepted")
         # one statement, so two clicks at once can't both pass a check and then collide on the key
         if not db.execute("INSERT OR IGNORE INTO acceptances (incident_id, pipeline, run_id, decided_by, requested_at) VALUES (?, ?, ?, ?, ?)",
-                          (incident_id, found["root_pipeline"], found["run_id"], body.by, store.now())).rowcount:
+                          (incident_id, found["root_pipeline"], found["run_id"], user, store.now())).rowcount:
             raise HTTPException(409, "already accepted")
     return {"recorded": "accepted"}
+
+
+if __name__ == "__main__":  # python -m datasentinel.api adduser NAME
+    if sys.argv[1:2] != ["adduser"] or len(sys.argv) != 3:
+        sys.exit("usage: python -m datasentinel.api adduser NAME")
+    password = getpass.getpass(f"password for {sys.argv[2]}: ")
+    if password != getpass.getpass("again: "):
+        sys.exit("the passwords differ")
+    add_user(sys.argv[2], password)
+    print(f"{sys.argv[2]} can sign in; the users are in {DATA / 'users'}")

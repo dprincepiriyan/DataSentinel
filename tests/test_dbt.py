@@ -104,7 +104,10 @@ def test_the_agent_fixes_a_dbt_raw_table_in_its_staging_model(shop, monkeypatch)
     deploy.step(project, con, db, None)
     assert incidents.state(db, 1) == "AWAITING_APPROVAL"  # an agent fix always waits for a person
     monkeypatch.setattr(api, "DATA", project.parent)  # the approval page shows the model file as it is and as it will be written
-    (model_diff,) = TestClient(api.app, base_url="http://localhost").get("/api/incidents/1").json()["approval"]["diffs"]
+    api.add_user("Asha", "a long password")
+    client = TestClient(api.app, base_url="http://localhost")
+    client.auth = ("Asha", "a long password")
+    (model_diff,) = client.get("/api/incidents/1").json()["approval"]["diffs"]
     diff = model_diff["diff"]
     assert model_diff["pipeline"] == "stg_payments" and any(line.startswith("-") and "amount / 100 as amount" in line for line in diff)  # the real "before"
     assert any("{{ ref('raw_payments') }}" in line and line.startswith("+") for line in diff) and any("/ 10000" in line for line in diff)

@@ -170,7 +170,7 @@ Policy (`deploy.approval_reasons`, in code, not up to the agent). A human must a
 
 Otherwise the policy approves it, and that is recorded the same way. The reviewer sees the SQL diff, the reasons approval is needed, the sandbox results, the impact and the agent's trace.
 
-**UI (`api.py`, `ui.html`):** reads the platform state and records decisions, nothing else. The worker picks a decision up within a second and is the only process that touches the warehouse. Each fix gets one decision. There is no login yet, so it only answers on localhost and refuses requests from other websites.
+**UI (`api.py`, `ui.html`):** reads the platform state and records decisions, nothing else. The worker picks a decision up within a second and is the only process that touches the warehouse. Each fix gets one decision. Every reviewer signs in (HTTP Basic; passwords stored as salted scrypt hashes in `data/users`, added with `python -m datasentinel.api adduser NAME`), and each decision is recorded under the signed-in name, not a typed one. It answers only to the host names in `DATASENTINEL_HOSTS` (localhost by default) and refuses requests from other websites. Beyond localhost, serve it over HTTPS, since Basic sign-in sends the password with every request.
 
 ### 3.11 Deployer + Recovery Coordinator
 1. **Check again.** A fix may have waited hours. If the pipeline was edited since the test, or the fix no longer passes the sandbox on the latest failed batch, the incident is escalated instead.

@@ -13,7 +13,10 @@ from tests.test_phase2 import reset_breaks  # noqa: F401  (autouse fixture)
 @pytest.fixture
 def ui(env, monkeypatch):
     monkeypatch.setattr(api, "DATA", env[0])
-    return TestClient(api.app, base_url="http://localhost")
+    api.add_user("Asha", "a long password")
+    client = TestClient(api.app, base_url="http://localhost")
+    client.auth = ("Asha", "a long password")
+    return client
 
 
 def step(env):
@@ -37,7 +40,7 @@ def broken(env, *names):
 
 def decide(ui, incident_id=1, decision="approved", **kw):
     fix_id = ui.get(f"/api/incidents/{incident_id}").json()["approval"]["fix_id"]
-    return ui.post(f"/api/fixes/{fix_id}/decision", json={"decision": decision, "by": "Asha", "comment": "ok"}, **kw)
+    return ui.post(f"/api/fixes/{fix_id}/decision", json={"decision": decision, "comment": "ok"}, **kw)
 
 
 def states(db, incident_id=1):
@@ -284,16 +287,27 @@ def test_unreadable_values_are_never_emptied_by_a_fix(env, monkeypatch):
     assert con.execute("SELECT count(delivered_at) FROM raw.shipments").fetchone() == before
 
 
+def test_passwords_are_stored_hashed_and_checked(env, ui):
+    assert "a long password" not in (env[0] / "users").read_text()
+    api.add_user("Asha", "a new password")  # a new password replaces the old one
+    assert ui.get("/api/me").status_code == 401 and ui.get("/api/me", auth=("Asha", "a new password")).json() == {"name": "Asha"}
+    with pytest.raises(ValueError):
+        api.add_user("Ravi", "short")
+
+
 def test_decision_endpoint_refuses_bad_requests(env, ui):
     broken(env, "rename_field")
     assert decide(ui, headers={"Origin": "http://evil.example"}).status_code == 403
     assert decide(ui, headers={"Host": "evil.example"}).status_code == 400
-    assert ui.post("/api/fixes/1/decision", json={"decision": "approved", "by": "  "}).status_code == 422
-    assert ui.post("/api/fixes/99/decision", json={"decision": "approved", "by": "Asha"}).status_code == 409
+    assert decide(ui, auth=None).status_code == 401 and ui.get("/", auth=None).status_code == 401
+    assert decide(ui, auth=("Asha", "a wrong password")).status_code == 401 and decide(ui, auth=("Ravi", "a long password")).status_code == 401
+    assert ui.post("/api/fixes/1/decision", json={"decision": "maybe"}).status_code == 422
+    assert ui.post("/api/fixes/99/decision", json={"decision": "approved"}).status_code == 409
     assert ui.get("/api/incidents/99").status_code == 404
     assert "DataSentinel" in ui.get("/").text
     assert decide(ui, headers={"Origin": "http://localhost"}).status_code == 200
     assert decide(ui).status_code == 409  # one decision per fix
+    assert ui.get("/api/incidents/1").json()["approval"]["decided_by"] == "Asha"  # the signed-in name, not a typed one
 
 
 def test_a_real_drop_is_accepted_as_the_new_normal(env, ui):
@@ -302,7 +316,7 @@ def test_a_real_drop_is_accepted_as_the_new_normal(env, ui):
     root = db.execute("SELECT root_pipeline FROM incidents").fetchone()[0]
     detail = ui.get("/api/incidents/1").json()
     assert detail["state"] == "ESCALATED" and detail["acceptable"] and detail["acceptance"] is None
-    accept = lambda **kw: ui.post("/api/incidents/1/accept", json={"by": "Asha"}, **kw)  # noqa: E731
+    accept = lambda **kw: ui.post("/api/incidents/1/accept", **kw)  # noqa: E731
     assert accept(headers={"Origin": "http://evil.example"}).status_code == 403
     assert accept().status_code == 200 and accept().status_code == 409
     assert step(env) == [1]
@@ -316,13 +330,13 @@ def test_a_schema_break_cannot_be_accepted(env, ui):
     broken(env, "drop_column")
     detail = ui.get("/api/incidents/1").json()
     assert detail["state"] == "ESCALATED" and not detail["acceptable"]
-    assert ui.post("/api/incidents/1/accept", json={"by": "Asha"}).status_code == 409
+    assert ui.post("/api/incidents/1/accept").status_code == 409
 
 
 def test_the_accepted_batch_is_loaded_not_a_newer_one(env, ui):
     path, db, con = env
     broken(env, "volume_drop")  # 80% of orders missing: the person checks it and accepts it
-    assert ui.post("/api/incidents/1/accept", json={"by": "Asha"}).status_code == 200
+    assert ui.post("/api/incidents/1/accept").status_code == 200
     mock_sources.broken.clear()
     mock_sources.broken.add("duplicates")
     cycle(env)  # a cycle lands before the worker acts: a newer orders batch, with duplicates, that nobody looked at
@@ -334,7 +348,7 @@ def test_the_accepted_batch_is_loaded_not_a_newer_one(env, ui):
 def test_a_failed_acceptance_brings_the_drift_checks_back(env, ui):
     path, db, con = env
     broken(env, "volume_drop")
-    assert ui.post("/api/incidents/1/accept", json={"by": "Asha"}).status_code == 200
+    assert ui.post("/api/incidents/1/accept").status_code == 200
     file = next((path / "landing" / "raw_orders").glob("*"))  # the accepted batch turns out to hold nulls too
     con.execute(f"COPY (SELECT * REPLACE (NULL AS customer_id) FROM '{file}') TO '{file}' (FORMAT json, ARRAY true)")
     step(env)

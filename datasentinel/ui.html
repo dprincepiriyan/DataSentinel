@@ -31,7 +31,7 @@ ol, ul { margin: 0; padding-left: 22px; } li { overflow-wrap: anywhere; margin: 
 </style>
 </head>
 <body>
-<header><h1>DataSentinel</h1><span id="health" class="muted" role="status"></span></header>
+<header><h1>DataSentinel</h1><span id="health" class="muted" role="status"></span><span id="me" class="muted"></span></header>
 <div class="layout"><nav aria-label="Incidents" id="list"></nav><main id="detail"></main></div>
 <script>
 // Everything shown here can contain source data or model output, so it only ever goes in as text, never as HTML.
@@ -73,12 +73,12 @@ function approvalForm(i) {
   const a = i.approval;
   if (i.state !== "AWAITING_APPROVAL") return null;
   if (a.decision) return el("p", {className: "warn"}, `${label(a.decision)} by ${a.decided_by}. Waiting for the worker to act on it.`);
-  const by = el("input", {required: true, maxLength: 100, autocomplete: "name"}), comment = el("input", {maxLength: 2000});
+  const comment = el("input", {maxLength: 2000});
   const error = el("p", {className: "bad"});
   error.setAttribute("role", "alert");
   const form = el("form", {},
     el("strong", {}, "This fix needs your approval"), el("ul", {}, ...a.reasons.map(r => el("li", {}, r))),
-    el("label", {}, "Your name", by), el("label", {}, "Comment (optional)", comment),
+    el("label", {}, "Comment (optional)", comment),
     el("div", {className: "actions"}, el("button", {className: "primary", value: "approved"}, "Approve and deploy"), el("button", {value: "rejected"}, "Reject")), error);
   form.onsubmit = async e => {
     e.preventDefault();
@@ -86,8 +86,8 @@ function approvalForm(i) {
     buttons.forEach(b => b.disabled = true);
     try {
       const r = await fetch(`/api/fixes/${a.fix_id}/decision`, {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({decision: e.submitter.value, by: by.value, comment: comment.value})});
-      if (!r.ok) throw new Error(r.status === 409 ? "This fix is no longer waiting for a decision." : `The decision was not saved (${r.status}). Check your name and try again.`);
+        body: JSON.stringify({decision: e.submitter.value, comment: comment.value})});
+      if (!r.ok) throw new Error(r.status === 409 ? "This fix is no longer waiting for a decision." : `The decision was not saved (${r.status}). Try again.`);
       refresh();
     } catch (err) {
       error.textContent = err.message;
@@ -100,20 +100,19 @@ function approvalForm(i) {
 function acceptForm(i) {
   if (i.acceptance) return el("p", {className: "warn"}, i.acceptance.result ? `Accepted by ${i.acceptance.decided_by}: ${i.acceptance.result}.` : `Accepted by ${i.acceptance.decided_by}. Waiting for the worker to load the data.`);
   if (i.state !== "ESCALATED" || !i.acceptable) return null;
-  const by = el("input", {required: true, maxLength: 100, autocomplete: "name"}), error = el("p", {className: "bad"});
+  const error = el("p", {className: "bad"});
   error.setAttribute("role", "alert");
   const form = el("form", {},
     el("strong", {}, "Is this data right after all?"),
     el("p", {className: "muted"}, "Only checks against past runs failed. If the change is real (a holiday, a lockdown, a new market), accept the data: it is loaded and future runs are compared with it."),
-    el("label", {}, "Your name", by),
     el("div", {className: "actions"}, el("button", {className: "primary"}, "Accept as the new normal")), error);
   form.onsubmit = async e => {
     e.preventDefault();
     const button = form.querySelector("button");
     button.disabled = true;
     try {
-      const r = await fetch(`/api/incidents/${i.id}/accept`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({by: by.value})});
-      if (!r.ok) throw new Error(r.status === 409 ? "This incident can no longer be accepted." : `Not saved (${r.status}). Check your name and try again.`);
+      const r = await fetch(`/api/incidents/${i.id}/accept`, {method: "POST"});
+      if (!r.ok) throw new Error(r.status === 409 ? "This incident can no longer be accepted." : `Not saved (${r.status}). Try again.`);
       refresh();
     } catch (err) {
       error.textContent = err.message;
@@ -173,6 +172,7 @@ async function refresh() {
     $("health").textContent = `Can't load the latest state (${err.message}). Retrying.`;
   }
 }
+fetch("/api/me").then(r => r.json()).then(u => $("me").textContent = `Signed in as ${u.name}`);
 refresh();
 setInterval(refresh, 2000);
 </script>
