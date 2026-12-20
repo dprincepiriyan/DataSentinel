@@ -1,6 +1,7 @@
-"""Customer B: break jaffle shop's raw tables in Postgres the way a loader would, and score dbt alone against DataSentinel.
+"""Customers B and C: break a dbt project's raw tables the way a loader would, and score dbt alone against DataSentinel.
 
-    python -m eval.dbt_eval --fixer rules        # needs Postgres and .venv-dbt (demo/jaffle_shop/README.md)
+    python -m eval.dbt_eval --fixer rules                      # B, jaffle shop on Postgres (demo/jaffle_shop/README.md)
+    python -m eval.dbt_eval --customer billing --fixer rules   # C, on BigQuery: needs DS_BQ_PROJECT (demo/saas_billing/README.md)
 
 Each scenario runs in its own schema on a copy of the project: build, onboard, two healthy cycles, break, then check
 whether dbt's own build notices, whether DataSentinel opens an incident, and whether the fixer's fix, approved and
@@ -22,7 +23,6 @@ from datasentinel.connectors import sql_str
 from eval.run_eval import FIXERS, _same, _tables
 
 DSN = os.environ.get("DATASENTINEL_SHOP_DSN", "host=localhost port=5432 dbname=shop user=postgres password=datasentinel")
-SCHEMA = "ds_eval"
 
 
 def _reload(table: str, columns: str) -> str:
@@ -46,6 +46,39 @@ SCENARIOS = {  # name: (SQL that breaks the raw tables, can a fix restore the da
 }
 
 
+def _rebuild(table: str, columns: str, where: str = "TRUE") -> str:
+    """BigQuery: a loader's full refresh with a new layout (the free sandbox allows no UPDATE or DELETE anyway)."""
+    return f"CREATE OR REPLACE TABLE {{s}}.{table} AS SELECT {columns} FROM {{s}}.{table} WHERE {where}"
+
+
+INVOICE = "invoice_id, subscription_id, issued_at, amount, currency, paid"
+BILLING = {  # customer C: the subscription company on BigQuery
+    "rename_amount": (_rebuild("raw_invoices", INVOICE.replace("amount", "amount AS total_amount")), True),
+    "rename_status": (_rebuild("raw_subscriptions", "subscription_id, account_id, plan, status AS subscription_status, started_on, ended_on, monthly_price"), True),
+    "amount_text": (_rebuild("raw_invoices", INVOICE.replace("amount", "CAST(amount AS STRING) AS amount")), True),
+    "issued_at_epoch_ms": (_rebuild("raw_invoices", INVOICE.replace("issued_at", "UNIX_MILLIS(issued_at) AS issued_at")), True),
+    "amount_x100": (_rebuild("raw_invoices", INVOICE.replace("amount", "amount * 100 AS amount")), True),
+    "money_nested": (_rebuild("raw_invoices", "invoice_id, subscription_id, issued_at, STRUCT(amount, currency) AS money, paid"), True),
+    "plan_upper": (_rebuild("raw_accounts", "account_id, company_name, contact_email, UPPER(plan) AS plan, country, signed_up_at"), True),
+    "currency_lower": (_rebuild("raw_invoices", INVOICE.replace("currency", "LOWER(currency) AS currency")), True),
+    "duplicate_invoices": ("CREATE OR REPLACE TABLE {s}.raw_invoices AS SELECT * FROM {s}.raw_invoices"
+                           " UNION ALL SELECT * FROM {s}.raw_invoices WHERE MOD(invoice_id, 10) = 0", True),
+    "drop_currency": (_rebuild("raw_invoices", INVOICE.replace(", currency", "")), False),
+    "null_subscription_ids": (_rebuild("raw_subscriptions", "IF(MOD(subscription_id, 5) = 0, NULL, subscription_id) AS subscription_id,"
+                                       " account_id, plan, status, started_on, ended_on, monthly_price"), False),
+    "most_invoices_missing": (_rebuild("raw_invoices", "*", "MOD(invoice_id, 5) = 0"), False),
+    "empty_accounts": (_rebuild("raw_accounts", "*", "FALSE"), False),
+}
+
+
+def bq(sql: str) -> None:
+    """Run SQL in the BigQuery project as a job: what a loader does to the raw tables."""
+    with duckdb.connect() as w:
+        w.execute("INSTALL bigquery FROM community; LOAD bigquery")
+        for statement in filter(str.strip, sql.split(";")):
+            w.execute("CALL bigquery_execute(?, ?)", [os.environ["DS_BQ_PROJECT"], statement])
+
+
 def psql(sql: str) -> None:
     """Run SQL on the shop database: what a loader does to the raw tables. Through DuckDB, so no Postgres client is needed."""
     with duckdb.connect() as w:
@@ -56,15 +89,24 @@ def psql(sql: str) -> None:
             w.execute(f"CALL postgres_execute('w', {sql_str(statement)})")
 
 
-def run_scenario(name: str, fixer, source: str) -> dict:
-    breaking, fixable = SCENARIOS[name]
+CUSTOMERS = {  # name: (project, its breaks, run SQL in its warehouse, connect, env var naming the schema the profile writes to)
+    "shop": ("demo/jaffle_shop", SCENARIOS, psql, lambda: dbt.connect(DSN, "shop"), "DBT_SCHEMA"),
+    "billing": ("demo/saas_billing", BILLING, bq, lambda: dbt.connect_bigquery(os.environ["DS_BQ_PROJECT"], "warehouse"), "DBT_DATASET"),
+}
+
+
+def run_scenario(customer: str, name: str, fixer, source: str) -> dict:
+    folder, scenarios, run_sql, connect, schema_var = CUSTOMERS[customer]
+    breaking, fixable = scenarios[name]
+    schema = os.environ[schema_var] = f"ds_eval_{name}"  # its own schema, so scenarios can run side by side; never the demo's
+    drop = f"DROP SCHEMA IF EXISTS {schema} CASCADE; DROP SCHEMA IF EXISTS {schema}_ds_sandbox CASCADE"
     with tempfile.TemporaryDirectory() as tmp:
-        project = Path(tmp) / "jaffle_shop"
-        shutil.copytree("demo/jaffle_shop", project, ignore=shutil.ignore_patterns("target", "logs"))
-        psql(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE; DROP SCHEMA IF EXISTS {SCHEMA}_ds_sandbox CASCADE")
+        project = Path(tmp) / "project"
+        shutil.copytree(folder, project, ignore=shutil.ignore_patterns("target", "logs"))
+        run_sql(drop)
         dbt.dbt(project, "seed", "--full-refresh")
         dbt.dbt(project, "build", "--exclude", "resource_type:seed")
-        con, db = dbt.connect(DSN, "shop"), store.connect(Path(tmp) / "state.db")
+        con, db = connect(), store.connect(Path(tmp) / "state.db")
         try:
             dbt.onboard(project, con)
             pipelines = dbt.load(project)
@@ -74,7 +116,7 @@ def run_scenario(name: str, fixer, source: str) -> dict:
                 assert set(cycle().values()) == {"success"}, "the project must be healthy before the break"
             models = [p["target"] for p in pipelines.values() if p["_dbt"] == "model"]
             before = _tables(con, models)
-            psql(breaking.format(s=SCHEMA))
+            run_sql(breaking.format(s=schema))
             # dbt alone: what its build reports on the broken raw tables, built into the sandbox target so production is untouched
             state = Path(tmp) / "state"
             state.mkdir()
@@ -82,7 +124,7 @@ def run_scenario(name: str, fixer, source: str) -> dict:
             dbt_alone = [f"{r['unique_id'].split('.')[2]}: {r['status']}" for r in dbt.dbt(
                 project, "build", "--exclude", "resource_type:seed", "--target", "sandbox", "--defer", "--state", str(state))["results"]
                 if r["status"] in ("error", "fail")]
-            con.execute("CALL postgres_clear_cache()")
+            dbt._refresh(con)
             cycle()
             incidents.sync(db)
             found = db.execute("SELECT * FROM incidents ORDER BY id").fetchall()
@@ -96,7 +138,7 @@ def run_scenario(name: str, fixer, source: str) -> dict:
             db.commit()
             deploy.step(project, con, db, None)
             state = incidents.state(db, inc["id"])
-            con.execute("CALL postgres_clear_cache()")
+            dbt._refresh(con)
             restored = state == "RESOLVED" and _same(before, _tables(con, models, before))
             outcome = ("fixed" if fixable and restored else "false fix") if submitted else ("missed" if fixable else "correctly escalated")
             return {"scenario": name, "fixable": fixable, "dbt_alone": dbt_alone, "outcome": outcome, "root": inc["root_pipeline"],
@@ -105,14 +147,14 @@ def run_scenario(name: str, fixer, source: str) -> dict:
         finally:
             con.close()
             db.close()
-            psql(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE; DROP SCHEMA IF EXISTS {SCHEMA}_ds_sandbox CASCADE")
+            run_sql(drop)
 
 
-def summary(name: str, results: list[dict]) -> str:
+def summary(name: str, results: list[dict], customer: str = "shop") -> str:
     count = Counter(r["outcome"] for r in results)
     fixable = sum(r["fixable"] for r in results)
     return "\n".join([
-        f"## {name}: jaffle shop (dbt on Postgres), {len(results)} breaks", "",
+        f"## {name}: {'jaffle shop (dbt on Postgres)' if customer == 'shop' else 'subscription billing (dbt on BigQuery)'}, {len(results)} breaks", "",
         "| Break | dbt alone | DataSentinel |", "|---|---|---|",
         *(f"| {r['scenario']} | {'caught' if r['dbt_alone'] else '**passed**'} | {r['outcome']} |" for r in results),
         "", f"- dbt alone noticed: {sum(bool(r['dbt_alone']) for r in results)}/{len(results)}",
@@ -126,21 +168,25 @@ def summary(name: str, results: list[dict]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="dbt_eval")
     parser.add_argument("--fixer", choices=["rules", "agent", "hybrid"], required=True)
-    parser.add_argument("--only", nargs="+", choices=list(SCENARIOS))
+    parser.add_argument("--customer", choices=list(CUSTOMERS), default="shop")
+    parser.add_argument("--only", nargs="+", help="these breaks of the customer")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     if args.fixer != "rules" and not llm.available():
         print(f"model {llm.MODEL} is not available at {llm.BASE_URL}")
         return 1
-    os.environ["DBT_SCHEMA"] = SCHEMA  # the profile writes here, never to the demo's own schema
+    scenarios = CUSTOMERS[args.customer][1]
+    if unknown := set(args.only or []) - scenarios.keys():
+        parser.error(f"unknown breaks {sorted(unknown)}, choose from {list(scenarios)}")
     name = {"agent": llm.MODEL, "rules": "rules", "hybrid": f"rules+{llm.MODEL}"}[args.fixer]
-    out = args.out or Path("eval/results") / f"dbt-{name.replace(':', '-').replace('/', '-')}.json"
+    prefix = "dbt" if args.customer == "shop" else "bigquery"
+    out = args.out or Path("eval/results") / f"{prefix}-{name.replace(':', '-').replace('/', '-')}.json"
     results = []
-    for scenario in args.only or SCENARIOS:
-        results.append(run_scenario(scenario, FIXERS[args.fixer], "agent" if args.fixer == "agent" else "rules"))
+    for scenario in args.only or scenarios:
+        results.append(run_scenario(args.customer, scenario, FIXERS[args.fixer], "agent" if args.fixer == "agent" else "rules"))
         print(f"{scenario}: dbt alone {'caught' if results[-1]['dbt_alone'] else 'passed'}, DataSentinel {results[-1]['outcome']}", flush=True)
         out.write_text(json.dumps({"fixer": name, "results": results}, indent=1, default=str))
-    print(f"\n{summary(name, results)}\n\nsaved to {out}")
+    print(f"\n{summary(name, results, args.customer)}\n\nsaved to {out}")
     return 0
 
 
