@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import duckdb
@@ -43,23 +44,52 @@ def connect(dsn: str, catalog: str) -> duckdb.DuckDBPyConnection:
     return con
 
 
-def connect_bigquery(project: str, catalog: str) -> duckdb.DuckDBPyConnection:
-    """DuckDB with the customer's BigQuery project attached read-only, so tables read as dataset.table.
+def connect_bigquery(project: str) -> duckdb.DuckDBPyConnection:
+    """DuckDB that reads the customer's BigQuery project, read-only. Each dataset is attached under its own name when first
+    needed (see _see), so tables read as dataset.table.
 
+    Not the whole project at once: attaching it lists every dataset, and fails if one disappears meanwhile, as dbt CI
+    datasets do all the time.
     shortcut: models must be tables, since DuckDB reads BigQuery through the storage API, which refuses views; read views
     with bigquery_query() if a customer needs them.
     """
     con = duckdb.connect()
     con.execute("INSTALL bigquery FROM community; LOAD bigquery")
-    con.execute(f"ATTACH {sql_str(f'project={project}')} AS {catalog} (TYPE bigquery, READ_ONLY)")
-    con.execute(f"USE {catalog}")
+    con.execute("SET VARIABLE ds_bq_project = ?", [project])
     return con
 
 
+def _see(con, schemas) -> None:
+    """On BigQuery, attach these datasets if they exist and aren't attached yet (attaching a missing one breaks DuckDB)."""
+    project = con.execute("SELECT getvariable('ds_bq_project')").fetchone()[0]
+    attached = {r[0] for r in con.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+    if project is None or not (wanted := set(schemas) - attached):
+        return
+    exists = {r[0] for r in con.execute("SELECT schema_name FROM bigquery_query(?, 'SELECT schema_name FROM INFORMATION_SCHEMA.SCHEMATA')", [project]).fetchall()}
+    for dataset in sorted(wanted & exists):
+        con.execute(f"ATTACH {sql_str(f'project={project} dataset={dataset}')} AS {detector.ident(dataset)} (TYPE bigquery, READ_ONLY)")
+
+
+def _settle(con, table: str, seconds: float = 30) -> None:
+    """Wait until a table dbt just built is visible. BigQuery lists new datasets and tables a few seconds late, and reading
+    too early would look like a missing table: a false incident. Gives up quietly, so a table that is really gone still fails its run."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            con.execute(f"SELECT 1 FROM {table} LIMIT 0")
+            return
+        except duckdb.CatalogException:
+            if time.monotonic() > deadline:
+                return
+            time.sleep(2)
+            _see(con, [table.split(".")[0]])
+            _refresh(con)
+
+
 def _refresh(con) -> None:
-    """Forget cached table layouts: dbt may have just rebuilt a table with other columns, or created the sandbox."""
-    kind = con.execute("SELECT type FROM duckdb_databases() WHERE database_name = current_database()").fetchone()[0]
-    con.execute(f"CALL {kind}_clear_cache()")
+    """Forget cached table layouts: dbt may have just rebuilt a table with other columns."""
+    for (kind,) in con.execute("SELECT DISTINCT type FROM duckdb_databases() WHERE type IN ('postgres', 'bigquery')").fetchall():
+        con.execute(f"CALL {kind}_clear_cache()")
 
 
 def _reads(p: dict) -> str:
@@ -86,9 +116,11 @@ def _nodes(project: Path) -> dict:
 
 def onboard(project: Path, con) -> None:
     """Write datasentinel.yml: today's column types of every model and seed, as their contract. Run while healthy."""
-    contracts = {}
-    for n in _nodes(project).values():
+    contracts, nodes = {}, _nodes(project)
+    _see(con, {n["schema"] for n in nodes.values()})
+    for n in nodes.values():
         if n["resource_type"] in ("model", "seed"):
+            _settle(con, f"{n['schema']}.{n['alias']}")
             contracts[n["name"]] = {"owner": n["config"].get("meta", {}).get("owner", "analytics"),
                                     "criticality": n["config"].get("meta", {}).get("criticality", "high"),
                                     "columns": detector.schema(con, f"{n['schema']}.{n['alias']}")}
@@ -179,6 +211,7 @@ def run_one(project: Path, con, db):
     """run(p) for runner.run_cycle: build one model through dbt (with its tests), then check its table."""
     # shortcut: one dbt call per model (a few seconds each); for projects with hundreds of models, build a DAG level per call
     def run(p: dict):
+        _see(con, [p["target"].split(".")[0]])
         run_id = db.execute("INSERT INTO runs (pipeline, version, status, started_at) VALUES (?, ?, 'running', ?)",
                             (p["id"], p["_version"], store.now())).lastrowid
         db.commit()
@@ -194,6 +227,7 @@ def run_one(project: Path, con, db):
         if error is None:
             try:
                 _refresh(con)
+                _settle(con, p["target"])
                 observed, results = detector.check(con, db, p, p["target"])
                 failed, affected = runner.record_checks(db, run_id, p["id"], observed, results + dbt_failures)
                 rows = con.execute(f"SELECT count(*) FROM {p['target']}").fetchone()[0]
@@ -231,6 +265,7 @@ def sandbox_run(project: Path, pipelines: dict, con, db, failed: str, files: dic
         except RuntimeError as e:  # the SQL doesn't even compile
             return {"passed": False, "error": str(e), "pipelines": []}
     _refresh(con)
+    _see(con, {re.sub('["`]', "", r["relation_name"]).split(".")[1] for r in results["results"] if r.get("relation_name")})  # the sandbox dataset
     report = {"passed": True, "error": None, "pipelines": []}
     for pid in chain:
         p = pipelines[pid]
@@ -241,6 +276,7 @@ def sandbox_run(project: Path, pipelines: dict, con, db, failed: str, files: dic
             entry["failures"].append(f"dbt: {node['message'] if node else 'not built'}")
         else:
             target = re.sub('["`]', "", node["relation_name"].split(".", 1)[1])  # "shop"."schema"."table" -> schema.table
+            _settle(con, target)
             _, checks = detector.check(con, db, p, target)
             entry["rows"] = con.execute(f"SELECT count(*) FROM {target}").fetchone()[0]
             entry["failures"] = [detector.describe(r) for r in checks if not r["passed"]] + [

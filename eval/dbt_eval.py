@@ -91,7 +91,7 @@ def psql(sql: str) -> None:
 
 CUSTOMERS = {  # name: (project, its breaks, run SQL in its warehouse, connect, env var naming the schema the profile writes to)
     "shop": ("demo/jaffle_shop", SCENARIOS, psql, lambda: dbt.connect(DSN, "shop"), "DBT_SCHEMA"),
-    "billing": ("demo/saas_billing", BILLING, bq, lambda: dbt.connect_bigquery(os.environ["DS_BQ_PROJECT"], "warehouse"), "DBT_DATASET"),
+    "billing": ("demo/saas_billing", BILLING, bq, lambda: dbt.connect_bigquery(os.environ["DS_BQ_PROJECT"]), "DBT_DATASET"),
 }
 
 
@@ -104,10 +104,11 @@ def run_scenario(customer: str, name: str, fixer, source: str) -> dict:
         project = Path(tmp) / "project"
         shutil.copytree(folder, project, ignore=shutil.ignore_patterns("target", "logs"))
         run_sql(drop)
-        dbt.dbt(project, "seed", "--full-refresh")
-        dbt.dbt(project, "build", "--exclude", "resource_type:seed")
-        con, db = connect(), store.connect(Path(tmp) / "state.db")
+        con = db = None
         try:
+            dbt.dbt(project, "seed", "--full-refresh")
+            dbt.dbt(project, "build", "--exclude", "resource_type:seed")
+            con, db = connect(), store.connect(Path(tmp) / "state.db")
             dbt.onboard(project, con)
             pipelines = dbt.load(project)
             registry.sync_versions(db, pipelines)
@@ -145,8 +146,9 @@ def run_scenario(customer: str, name: str, fixer, source: str) -> dict:
                     "final_state": state, "cause": inc["cause"], "explanation": inc["explanation"], "incidents": len(found),
                     "fixes": [dict(r) for r in db.execute("SELECT attempt, patch_json, sandbox_json, passed, submitted FROM fixes")]}
         finally:
-            con.close()
-            db.close()
+            for c in (con, db):
+                if c is not None:
+                    c.close()
             run_sql(drop)
 
 

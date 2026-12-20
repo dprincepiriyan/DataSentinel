@@ -1,0 +1,81 @@
+{
+ "fixer": "rules",
+ "results": [
+  {
+   "scenario": "rename_amount",
+   "fixable": true,
+   "dbt_alone": [
+    "stg_invoices: error"
+   ],
+   "outcome": "fixed",
+   "root": "raw_invoices",
+   "final_state": "RESOLVED",
+   "cause": "schema_change",
+   "explanation": "Map the new source schema back to the contract: amount <- \"total_amount\"",
+   "incidents": 1,
+   "fixes": [
+    {
+     "attempt": 1,
+     "patch_json": "{\"pipeline\": \"stg_invoices\", \"transform\": \"SELECT\\n  invoice_id,\\n  subscription_id,\\n  issued_at,\\n  CAST(issued_at AS DATE) AS issued_on,\\n  amount,\\n  currency,\\n  paid\\nFROM (\\n  SELECT\\n    \\\"invoice_id\\\" AS \\\"invoice_id\\\",\\n    \\\"subscription_id\\\" AS \\\"subscription_id\\\",\\n    \\\"issued_at\\\" AS \\\"issued_at\\\",\\n    \\\"total_amount\\\" AS \\\"amount\\\",\\n    \\\"currency\\\" AS \\\"currency\\\",\\n    \\\"paid\\\" AS \\\"paid\\\"\\n  FROM ds_eval_rename_amount.raw_invoices\\n) AS raw_invoices\"}",
+     "sandbox_json": "{\"passed\": true, \"error\": null, \"pipelines\": [{\"id\": \"stg_invoices\", \"passed\": true, \"rows\": 1047, \"failures\": [], \"profile\": {\"invoice_id\": {\"type\": \"BIGINT\", \"min\": \"1\", \"max\": \"1047\", \"avg\": \"524\"}, \"subscription_id\": {\"type\": \"BIGINT\", \"min\": \"1\", \"max\": \"151\", \"avg\": \"75.382\"}, \"issued_at\": {\"type\": \"TIMESTAMP\", \"min\": \"2025-01-07 06:48:00\", \"max\": \"2026-06-03 06:39:00\"}, \"issued_on\": {\"type\": \"DATE\", \"min\": \"2025-01-07\", \"max\": \"2026-06-03\"}, \"amount\": {\"type\": \"DOUBLE\", \"values\": [\"29.0\", \"99.0\", \"499.0\"]}, \"currency\": {\"type\": \"VARCHAR\", \"values\": [\"EUR\", \"GBP\", \"USD\"]}, \"paid\": {\"type\": \"BOOLEAN\", \"values\": [\"False\", \"True\"]}}}, {\"id\": \"monthly_revenue\", \"passed\": true, \"rows\": 18, \"failures\": []}, {\"id\": \"account_summary\", \"passed\": true, \"rows\": 120, \"failures\": []}], \"model_files\": {\"stg_invoices\": \"SELECT\\n  invoice_id,\\n  subscription_id,\\n  issued_at,\\n  CAST(issued_at AS DATE) AS issued_on,\\n  amount,\\n  currency,\\n  paid\\nFROM (\\n  SELECT\\n    `invoice_id` AS `invoice_id`,\\n    `subscription_id` AS `subscription_id`,\\n    `issued_at` AS `issued_at`,\\n    `total_amount` AS `amount`,\\n    `currency` AS `currency`,\\n    `paid` AS `paid`\\n  FROM {{ ref('raw_invoices') }}\\n) AS raw_invoices\"}, \"versions\": {\"stg_invoices\": 1}}",
+     "passed": 1,
+     "submitted": 1
+    }
+   ]
+  },
+  {
+   "scenario": "rename_status",
+   "fixable": true,
+   "dbt_alone": [
+    "stg_subscriptions: error"
+   ],
+   "outcome": "missed",
+   "root": "raw_subscriptions",
+   "final_state": "ESCALATED",
+   "cause": "schema_change",
+   "explanation": "no replacement found for status: failed checks: schema: removed status; added subscription_status VARCHAR",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "amount_x100",
+   "fixable": true,
+   "dbt_alone": [],
+   "outcome": "missed",
+   "root": "raw_invoices",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: failed checks: mean:amount: observed 8786.3419, expected between 29.29 and 263.6 (median of last 2 good runs: 87.86)",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "currency_lower",
+   "fixable": true,
+   "dbt_alone": [
+    "accepted_values_stg_invoices_currency__USD__EUR__GBP: fail"
+   ],
+   "outcome": "missed",
+   "root": "stg_invoices",
+   "final_state": "ESCALATED",
+   "cause": "bad_values",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed bad_values: failed checks: accepted:currency: observed 1047 unexpected values, expected one of ['USD', 'EUR', 'GBP'] | dbt:accepted_values_stg_invoices_currency__USD__EUR__GBP: observed Got 3 results, configured to fail if != 0, expected dbt test passes",
+   "incidents": 1,
+   "fixes": []
+  },
+  {
+   "scenario": "null_subscription_ids",
+   "fixable": false,
+   "dbt_alone": [
+    "not_null_stg_subscriptions_subscription_id: fail"
+   ],
+   "outcome": "correctly escalated",
+   "root": "stg_subscriptions",
+   "final_state": "ESCALATED",
+   "cause": "transform_error",
+   "explanation": "rules can only fix schema changes on raw pipelines with a contract; diagnosed transform_error: BinderException: Binder Error: Query execution failed: Error in non-idempotent operation: Not found: Dataset data-sentinal-518313:ds_eval_rename_status_ds_sandbox was not found in location US",
+   "incidents": 1,
+   "fixes": []
+  }
+ ]
+}

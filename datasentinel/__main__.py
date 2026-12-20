@@ -49,7 +49,7 @@ def main() -> int:
     if not project:
         con = duckdb.connect(str(data / "warehouse.duckdb"))
     else:
-        con = dbt.connect_bigquery(args.bigquery, "warehouse") if args.bigquery else dbt.connect(args.postgres, "warehouse")
+        con = dbt.connect_bigquery(args.bigquery) if args.bigquery else dbt.connect(args.postgres, "warehouse")
     run = dbt.run_one(project, con, db) if project else None
     deploy.recover_interrupted(args.pipelines, db)
     # shortcut: every pipeline runs each cycle, add per-pipeline schedules if sources need different cadences
