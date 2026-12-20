@@ -5,6 +5,10 @@ accepted_values) as contract rules. Column types come from datasentinel.yml in t
 once while everything is healthy. Each cycle builds one model at a time through dbt, in dependency order, and checks
 its table before anything downstream is built from it; paused models are not built at all. Seeds stand in for raw
 tables loaded by another tool, so they are only checked, never reloaded.
+
+Postgres and BigQuery warehouses. On BigQuery the models' SQL is shown, validated and fixed as DuckDB SQL, and a fix is
+written back to the model file as BigQuery SQL (sqlglot translates both ways); the sandbox build catches what a translation
+gets wrong, such as a type that comes back different.
 """
 import json
 import os
@@ -39,6 +43,30 @@ def connect(dsn: str, catalog: str) -> duckdb.DuckDBPyConnection:
     return con
 
 
+def connect_bigquery(project: str, catalog: str) -> duckdb.DuckDBPyConnection:
+    """DuckDB with the customer's BigQuery project attached read-only, so tables read as dataset.table.
+
+    shortcut: models must be tables, since DuckDB reads BigQuery through the storage API, which refuses views; read views
+    with bigquery_query() if a customer needs them.
+    """
+    con = duckdb.connect()
+    con.execute("INSTALL bigquery FROM community; LOAD bigquery")
+    con.execute(f"ATTACH {sql_str(f'project={project}')} AS {catalog} (TYPE bigquery, READ_ONLY)")
+    con.execute(f"USE {catalog}")
+    return con
+
+
+def _refresh(con) -> None:
+    """Forget cached table layouts: dbt may have just rebuilt a table with other columns, or created the sandbox."""
+    kind = con.execute("SELECT type FROM duckdb_databases() WHERE database_name = current_database()").fetchone()[0]
+    con.execute(f"CALL {kind}_clear_cache()")
+
+
+def _reads(p: dict) -> str:
+    """The dialect of a model's transform as DataSentinel holds it (and the agent writes it)."""
+    return "duckdb" if p["_dialect"] == "bigquery" else "postgres"
+
+
 def dbt(project: Path, *args: str) -> dict:
     """Run a dbt command on the project; returns its run results ({} for commands that write none)."""
     results = project / "target" / "run_results.json"
@@ -70,6 +98,7 @@ def onboard(project: Path, con) -> None:
 def load(project: Path) -> dict[str, dict]:
     """{pipeline id: definition} for every dbt model and seed, in the shape the rest of DataSentinel uses."""
     nodes = _nodes(project)
+    dialect = json.loads((project / "target" / "manifest.json").read_text())["metadata"]["adapter_type"]
     contracts = yaml.safe_load((project / CONTRACTS).read_text())["contracts"]
     names = {uid: n["name"] for uid, n in nodes.items() if n["resource_type"] in ("model", "seed")}
     rules, tests = {}, {}
@@ -85,17 +114,21 @@ def load(project: Path) -> dict[str, dict]:
     for uid, name in names.items():
         n, c = nodes[uid], contracts[name]
         model = n["resource_type"] == "model"
-        columns = {col: {"type": typ, **rules.get(name, {}).get(col, {})} for col, typ in c["columns"].items()}
+        sensitive = {col: {"sensitive": True} for col, spec in n.get("columns", {}).items() if spec.get("meta", {}).get("sensitive")}
+        columns = {col: {"type": typ, **rules.get(name, {}).get(col, {}), **sensitive.get(col, {})} for col, typ in c["columns"].items()}
+        sql = n.get("compiled_code") or n["raw_code"]
+        if model and dialect == "bigquery":
+            sql = sqlglot.transpile(sql, read="bigquery", write="duckdb", pretty=True)[0]
         pipelines[name] = {
             "id": name, "target": f"{n['schema']}.{n['alias']}", "owner": c["owner"], "criticality": c["criticality"],
             "source": {"type": "warehouse" if model else "dbt_seed"},  # seeds are lineage roots, like raw tables
             "depends_on": [names[d] for d in n.get("depends_on", {}).get("nodes", []) if d in names],
             # compiled SQL without the database name, so lineage reads schema.table like everywhere else
-            "transform": (n.get("compiled_code") or n["raw_code"]).replace(f'"{n["database"]}".', "") if model else "SELECT * FROM source",
+            "transform": sql.replace(f'"{n["database"]}".', "") if model else "SELECT * FROM source",
             "contract": {"columns": columns},
             # the model file exactly as it is, so a rollback puts back the same file
             "_yaml": (project / n["original_file_path"]).read_text() if model else n["checksum"]["checksum"], "_path": project / n["original_file_path"], "_dbt": n["resource_type"],
-            "_tests": tests.get(name, set()), "_project": project,
+            "_tests": tests.get(name, set()), "_project": project, "_dialect": dialect,
         }
     return pipelines
 
@@ -107,11 +140,11 @@ def model_sql(sql: str, pipelines: dict, model: str) -> str:
         raise patches.PatchError(f"{model} is an incremental model, so rewriting it from its compiled SQL would lose logic: escalate")
     config = "".join(f"{block}\n\n" for block in re.findall(r"\{\{\s*config\(.*?\)\s*\}\}", current, re.DOTALL))
     targets = {p["target"]: pid for pid, p in pipelines.items()}
-    tree = sqlglot.parse_one(sql, read="postgres")
+    tree = sqlglot.parse_one(sql, read=_reads(pipelines[model]))
     for table in list(tree.find_all(exp.Table)):
         if (pid := targets.get(f"{table.db}.{table.name}")) is not None:
             table.replace(exp.Table(this=exp.to_identifier(f"__ref_{pid}__"), alias=table.args.get("alias")))
-    return config + re.sub(r'"?__ref_(\w+?)__"?', r"{{ ref('\1') }}", tree.sql(dialect="postgres", pretty=True))
+    return config + re.sub(r'"?__ref_(\w+?)__"?', r"{{ ref('\1') }}", tree.sql(dialect=pipelines[model]["_dialect"], pretty=True))
 
 
 def accept_shape(pipelines: dict, con, db, raw: str, incident_id: int, after_run: int) -> dict:
@@ -122,7 +155,7 @@ def accept_shape(pipelines: dict, con, db, raw: str, incident_id: int, after_run
     path = pipelines[raw]["_project"] / CONTRACTS
     before = path.read_text()
     contracts = yaml.safe_load(before)
-    con.execute("CALL postgres_clear_cache()")
+    _refresh(con)
     contracts["contracts"][raw]["columns"] = detector.schema(con, pipelines[raw]["target"])
     path.write_text(yaml.safe_dump(contracts, sort_keys=False))
     pipelines[raw]["contract"]["columns"] = {c: {**pipelines[raw]["contract"]["columns"].get(c, {}), "type": t}
@@ -133,13 +166,13 @@ def accept_shape(pipelines: dict, con, db, raw: str, incident_id: int, after_run
     return {"path": str(path), "text": before}
 
 
-def shim(sql: str, raw: str, mapping: str) -> str:
-    """The model's SQL with the raw table read through mapping (a DuckDB SELECT from it), as Postgres SQL."""
-    tree = sqlglot.parse_one(sql, read="postgres")
+def shim(sql: str, raw: str, mapping: str, p: dict) -> str:
+    """Model p's SQL with the raw table read through mapping (a DuckDB SELECT from it), in the dialect of p's transform."""
+    tree = sqlglot.parse_one(sql, read=_reads(p))
     for table in list(tree.find_all(exp.Table)):
         if f"{table.db}.{table.name}" == raw:
             table.replace(exp.paren(sqlglot.parse_one(mapping, read="duckdb")).as_(table.alias or table.name))
-    return tree.sql(dialect="postgres", pretty=True)
+    return tree.sql(dialect=_reads(p), pretty=True)
 
 
 def run_one(project: Path, con, db):
@@ -160,7 +193,7 @@ def run_one(project: Path, con, db):
                                          "observed": r.get("message") or r["status"], "expected": "dbt test passes"})
         if error is None:
             try:
-                con.execute("CALL postgres_clear_cache()")  # dbt may have rebuilt the table with other columns
+                _refresh(con)
                 observed, results = detector.check(con, db, p, p["target"])
                 failed, affected = runner.record_checks(db, run_id, p["id"], observed, results + dbt_failures)
                 rows = con.execute(f"SELECT count(*) FROM {p['target']}").fetchone()[0]
@@ -197,7 +230,7 @@ def sandbox_run(project: Path, pipelines: dict, con, db, failed: str, files: dic
                           "--defer", "--state", str(state))
         except RuntimeError as e:  # the SQL doesn't even compile
             return {"passed": False, "error": str(e), "pipelines": []}
-    con.execute("CALL postgres_clear_cache()")  # the sandbox tables were just created
+    _refresh(con)
     report = {"passed": True, "error": None, "pipelines": []}
     for pid in chain:
         p = pipelines[pid]
@@ -207,7 +240,7 @@ def sandbox_run(project: Path, pipelines: dict, con, db, failed: str, files: dic
         if node is None or node["status"] != "success":
             entry["failures"].append(f"dbt: {node['message'] if node else 'not built'}")
         else:
-            target = node["relation_name"].split(".", 1)[1].replace('"', "")  # "shop"."schema"."table" -> schema.table
+            target = re.sub('["`]', "", node["relation_name"].split(".", 1)[1])  # "shop"."schema"."table" -> schema.table
             _, checks = detector.check(con, db, p, target)
             entry["rows"] = con.execute(f"SELECT count(*) FROM {target}").fetchone()[0]
             entry["failures"] = [detector.describe(r) for r in checks if not r["passed"]] + [

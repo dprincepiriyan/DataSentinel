@@ -1,0 +1,21 @@
+name: saas_billing
+config-version: 2
+version: '0.1'
+profile: saas_billing
+model-paths: ["models"]
+seed-paths: ["seeds"]
+target-path: "target"
+clean-targets: ["target", "logs"]
+require-dbt-version: [">=1.0.0", "<2.0.0"]
+
+models:
+  saas_billing:
+    materialized: table  # staging too: DuckDB reads BigQuery tables through the storage API, which refuses views
+seeds:
+  saas_billing:
+    raw_accounts:
+      +column_types: {account_id: INT64, company_name: STRING, contact_email: STRING, plan: STRING, country: STRING, signed_up_at: TIMESTAMP}
+    raw_subscriptions:
+      +column_types: {subscription_id: INT64, account_id: INT64, plan: STRING, status: STRING, started_on: DATE, ended_on: DATE, monthly_price: FLOAT64}
+    raw_invoices:
+      +column_types: {invoice_id: INT64, subscription_id: INT64, issued_at: TIMESTAMP, amount: FLOAT64, currency: STRING, paid: BOOL}

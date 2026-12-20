@@ -1,0 +1,18 @@
+# Customer C's warehouse: BigQuery (the free sandbox is enough; see README.md). Signs in with your gcloud login.
+saas_billing:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('DS_BQ_PROJECT') }}"
+      dataset: "{{ env_var('DBT_DATASET', 'billing') }}"
+      location: US
+      threads: 4
+    sandbox:  # where DataSentinel tests a fix with dbt; reads everything else from dev (dbt's --defer)
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('DS_BQ_PROJECT') }}"
+      dataset: "{{ env_var('DBT_DATASET', 'billing') }}_ds_sandbox"
+      location: US
+      threads: 4

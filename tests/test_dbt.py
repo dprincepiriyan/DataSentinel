@@ -192,9 +192,21 @@ def test_a_raw_table_read_by_two_models_is_fixed_in_both(shop):
 def test_rewriting_a_model_keeps_its_config_and_refuses_incremental_ones():
     from datasentinel import patches
     file = "{{ config(\n  materialized='table',\n  tags=['a (b)']) }}\nselect * from {{ ref('raw') }}\n"
-    pipelines = {"raw": {"target": "s.raw"}, "m": {"target": "s.m", "_yaml": file}}
+    pipelines = {"raw": {"target": "s.raw"}, "m": {"target": "s.m", "_yaml": file, "_dialect": "postgres"}}
     new = dbt.model_sql("select a from s.raw", pipelines, "m")
     assert new.startswith("{{ config(\n  materialized='table',\n  tags=['a (b)']) }}\n") and "{{ ref('raw') }}" in new
     pipelines["m"]["_yaml"] = "select * from {{ ref('raw') }} {% if is_incremental() %} where a > 1 {% endif %}"
     with pytest.raises(patches.PatchError, match="incremental"):
         dbt.model_sql("select a from s.raw", pipelines, "m")
+
+
+def test_a_bigquery_fix_is_written_back_as_bigquery_sql():
+    """No warehouse needed: a fix the agent writes in DuckDB SQL becomes a BigQuery model file reading its inputs with ref()."""
+    pipelines = {"stg_invoices": {"target": "billing.stg_invoices", "_yaml": "{{ config(materialized='table') }}\nselect 1", "_dialect": "bigquery"},
+                 "raw_invoices": {"target": "billing.raw_invoices", "_dialect": "bigquery"}}
+    fix = "SELECT invoice_id, make_timestamp(CAST(issued_at AS BIGINT) * 1000) AS issued_at FROM billing.raw_invoices AS r"
+    model = dbt.model_sql(fix, pipelines, "stg_invoices")
+    assert model.startswith("{{ config(materialized='table') }}") and "{{ ref('raw_invoices') }}" in model
+    assert "TIMESTAMP_MICROS(CAST(issued_at AS INT64) * 1000)" in model  # BigQuery's function, not DuckDB's
+    shimmed = dbt.shim("SELECT amount FROM billing.raw_invoices", "billing.raw_invoices", "SELECT total AS amount FROM billing.raw_invoices", pipelines["stg_invoices"])
+    assert "total AS amount" in shimmed and "`" not in shimmed  # stays DuckDB SQL until it is written as a model

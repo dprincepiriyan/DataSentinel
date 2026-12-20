@@ -11,6 +11,7 @@ MAX_SANDBOX_RUNS = 6
 MAX_TOKENS = 80_000
 MAX_SECONDS = 900        # the worker waits while the agent thinks
 MAX_RESULT_CHARS = 4000  # keep tool results small: small local models have small context windows
+_SQL = {"postgres": "Postgres SQL", "bigquery": "DuckDB SQL, which is translated to BigQuery"}  # what a dbt model's fix is written in
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 SYSTEM = """You are a data reliability engineer. A data pipeline failed its quality checks: its output was quarantined \
@@ -181,7 +182,7 @@ def _briefing(ctx) -> str:
     incident["impact"] = {"paused_pipelines": [p["id"] for p in impact["pipelines"]],
                           "columns_at_risk": len(impact["columns_at_risk"]), "owners": impact["owners"]}
     parts = [f"Incident: {_compact(incident)}", f"Failed pipeline: {_compact(tools.get_pipeline(ctx, ctx.failed))}",
-             *([f"Fix goes in (run_sandbox replaces its transform; write Postgres SQL): {_compact(tools.get_pipeline(ctx, ctx.root))}"] if ctx.root != ctx.failed else []),
+             *([f"Fix goes in (run_sandbox replaces its transform; write {_SQL[ctx.pipelines[ctx.root]['_dialect']]}): {_compact(tools.get_pipeline(ctx, ctx.root))}"] if ctx.root != ctx.failed else []),
              *(f"Also reads the broken table, so change it in the same run_sandbox call, in `also`: {_compact(tools.get_pipeline(ctx, pid))}" for pid in _readers(ctx)),
              f"Schema diff: {_compact(tools.get_schema_diff(ctx, ctx.failed))}", f"Column profiles: {_compact(tools.get_profiles(ctx))}"]
     return "\n\n".join(parts)

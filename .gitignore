@@ -8,3 +8,6 @@ demo/jaffle_shop/logs/
 demo/jaffle_shop/dbt_packages/
 demo/jaffle_shop/.user.yml
 .venv-dbt/
+demo/saas_billing/target/
+demo/saas_billing/logs/
+demo/saas_billing/.user.yml

@@ -1,0 +1,24 @@
+version: 2
+
+models:
+  - name: stg_accounts
+    columns:
+      - name: account_id
+        tests: [unique, not_null]
+      - name: plan
+        tests:
+          - accepted_values: {values: ['starter', 'team', 'enterprise']}
+  - name: stg_subscriptions
+    columns:
+      - name: subscription_id
+        tests: [unique, not_null]
+      - name: status
+        tests:
+          - accepted_values: {values: ['active', 'cancelled', 'past_due']}
+  - name: stg_invoices
+    columns:
+      - name: invoice_id
+        tests: [unique, not_null]
+      - name: currency
+        tests:
+          - accepted_values: {values: ['USD', 'EUR', 'GBP']}

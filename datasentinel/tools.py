@@ -108,7 +108,7 @@ def get_schema_diff(ctx, pipeline: str) -> dict:
     diff = detector.diff_schema(expected, observed)
     # models see that a number is a date but don't know the function for it, so hand them the SQL
     convert = {c: sql for c, (was, now) in diff["type_changed"].items() if c in refs and was in ("TIMESTAMP", "DATE") and now in ("INTEGER", "BIGINT")
-               and (sql := detector.epoch_sql(ctx.con, table, refs[c], was, postgres=bool(p.get("_dbt"))))}
+               and (sql := detector.epoch_sql(ctx.con, table, refs[c], was, postgres=p.get("_dialect") == "postgres"))}
     # the important part first: long results are cut at the end
     return {"diff": diff, **({"convert": convert} if convert else {}), "expected": expected, "observed": observed, **read_as}
 

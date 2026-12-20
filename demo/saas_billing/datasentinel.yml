@@ -1,0 +1,84 @@
+contracts:
+  account_summary:
+    owner: customer-success
+    criticality: medium
+    columns:
+      account_id: BIGINT
+      company_name: VARCHAR
+      plan: VARCHAR
+      country: VARCHAR
+      subscriptions: BIGINT
+      active_subscriptions: BIGINT
+      lifetime_billed: DOUBLE
+      unpaid_invoices: BIGINT
+  monthly_revenue:
+    owner: finance
+    criticality: high
+    columns:
+      month: DATE
+      invoices: BIGINT
+      revenue_usd: DOUBLE
+      unpaid_invoices: BIGINT
+  stg_subscriptions:
+    owner: analytics
+    criticality: high
+    columns:
+      subscription_id: BIGINT
+      account_id: BIGINT
+      plan: VARCHAR
+      status: VARCHAR
+      started_on: DATE
+      ended_on: DATE
+      monthly_price: DOUBLE
+  stg_accounts:
+    owner: analytics
+    criticality: high
+    columns:
+      account_id: BIGINT
+      company_name: VARCHAR
+      contact_email: VARCHAR
+      plan: VARCHAR
+      country: VARCHAR
+      signed_up_at: TIMESTAMP
+  stg_invoices:
+    owner: analytics
+    criticality: high
+    columns:
+      invoice_id: BIGINT
+      subscription_id: BIGINT
+      issued_at: TIMESTAMP
+      issued_on: DATE
+      amount: DOUBLE
+      currency: VARCHAR
+      paid: BOOLEAN
+  raw_invoices:
+    owner: analytics
+    criticality: high
+    columns:
+      invoice_id: BIGINT
+      subscription_id: BIGINT
+      issued_at: TIMESTAMP
+      amount: DOUBLE
+      currency: VARCHAR
+      paid: BOOLEAN
+  raw_accounts:
+    owner: analytics
+    criticality: high
+    columns:
+      account_id: BIGINT
+      company_name: VARCHAR
+      contact_email: VARCHAR
+      plan: VARCHAR
+      country: VARCHAR
+      signed_up_at: TIMESTAMP
+  raw_subscriptions:
+    owner: analytics
+    criticality: high
+    columns:
+      subscription_id: BIGINT
+      account_id: BIGINT
+      plan: VARCHAR
+      status: VARCHAR
+      started_on: DATE
+      ended_on: DATE
+      monthly_price: DOUBLE

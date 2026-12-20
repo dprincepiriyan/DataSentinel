@@ -1,0 +1,15 @@
+version: 2
+
+models:
+  - name: monthly_revenue
+    config:
+      meta: {owner: finance, criticality: high}
+    columns:
+      - name: month
+        tests: [unique, not_null]
+  - name: account_summary
+    config:
+      meta: {owner: customer-success, criticality: medium}
+    columns:
+      - name: account_id
+        tests: [unique, not_null]

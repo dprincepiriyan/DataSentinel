@@ -70,7 +70,7 @@ def fix(ctx, then=None) -> None:
     patch = {"pipeline": ctx.root, "transform": sql}
     if ctx.root != ctx.failed:  # dbt: keep the models as they are, each reading the raw table through this mapping
         mapping = sql.replace("FROM source", f"FROM {p['target']}")
-        shims = {pid: dbt.shim(m["transform"], p["target"], mapping) for pid, m in ctx.pipelines.items() if ctx.failed in m["depends_on"]}
+        shims = {pid: dbt.shim(m["transform"], p["target"], mapping, m) for pid, m in ctx.pipelines.items() if ctx.failed in m["depends_on"]}
         patch = {"pipeline": ctx.root, "transform": shims.pop(ctx.root), **({"also": shims} if shims else {})}
     report = tools.run_sandbox(ctx, patch)
     if not report["passed"]:

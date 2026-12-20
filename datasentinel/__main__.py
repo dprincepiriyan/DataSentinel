@@ -1,6 +1,6 @@
 """python -m datasentinel [--pipelines DIR] [--once] [--interval SECONDS] [--fixer hybrid|agent|rules]
 
-DIR is a folder of pipeline YAML files, or a dbt project (then also --postgres "host=... dbname=... user=...")."""
+DIR is a folder of pipeline YAML files, or a dbt project (then also --postgres "host=... dbname=... user=..." or --bigquery PROJECT)."""
 import argparse
 import json
 import sys
@@ -31,6 +31,7 @@ def main() -> int:
     parser.add_argument("--interval", type=int, default=60, help="seconds between cycles")
     parser.add_argument("--once", action="store_true", help="run one cycle and exit (non-zero if anything failed)")
     parser.add_argument("--postgres", metavar="DSN", help="the warehouse of a dbt project, read-only")
+    parser.add_argument("--bigquery", metavar="PROJECT", help="or a BigQuery project as that warehouse (signs in with your gcloud login)")
     parser.add_argument("--fixer", choices=["hybrid", "agent", "rules"], default="hybrid",
                         help="who remediates incidents; hybrid: the rules first, the agent for whatever they can't fix")
     args = parser.parse_args()
@@ -43,9 +44,12 @@ def main() -> int:
     data.mkdir(exist_ok=True)
     db = store.connect(data / "state.db")
     project = Path(args.pipelines) if (Path(args.pipelines) / "dbt_project.yml").exists() else None
-    if project and not args.postgres:
-        parser.error("a dbt project needs --postgres with its warehouse's connection string")
-    con = dbt.connect(args.postgres, "warehouse") if project else duckdb.connect(str(data / "warehouse.duckdb"))
+    if project and not (args.postgres or args.bigquery):
+        parser.error("a dbt project needs its warehouse: --postgres with a connection string, or --bigquery with a project")
+    if not project:
+        con = duckdb.connect(str(data / "warehouse.duckdb"))
+    else:
+        con = dbt.connect_bigquery(args.bigquery, "warehouse") if args.bigquery else dbt.connect(args.postgres, "warehouse")
     run = dbt.run_one(project, con, db) if project else None
     deploy.recover_interrupted(args.pipelines, db)
     # shortcut: every pipeline runs each cycle, add per-pipeline schedules if sources need different cadences

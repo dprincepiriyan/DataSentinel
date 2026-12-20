@@ -1,0 +1,7 @@
+version: 2
+
+seeds:
+  - name: raw_accounts
+    columns:
+      - name: contact_email
+        meta: {sensitive: true}
