@@ -94,7 +94,9 @@ def get_schema_diff(ctx, pipeline: str) -> dict:
     elif snap:
         observed = json.loads(snap[0])
         if p.get("_dbt") == "seed":
-            table, refs = p["target"], {c: detector.ident(c) for c in observed}
+            table = p["target"]
+            refs = {name: ref for name, (_, ref) in detector.fields(ctx.con, table).items()}  # a nested a.b is read as "a"."b"
+            read_as = {"read_as": refs}
     else:
         return {"error": f"no schema recorded for {pipeline}'s latest run (it failed before producing output)"}
     columns = p.get("contract", {}).get("columns")

@@ -61,7 +61,7 @@ def fix(ctx, then=None) -> None:
         (then or tools.escalate)(ctx, f"rules can only fix schema changes on raw pipelines with a contract; diagnosed {cause}: {incident['error']}", cause)
         return
     schema = tools.get_schema_diff(ctx, ctx.failed)
-    read_as = schema.get("read_as") or {c: ident(c) for c in schema["observed"]}  # a dbt raw table is read by its column names
+    read_as = schema.get("read_as") or {c: ident(c) for c in schema["observed"]}  # no batch file and not a dbt seed: by column names
     exprs, unmapped, confidence = build_mapping(contract, schema["diff"], schema["observed"], read_as, schema.get("convert", {}))
     if unmapped:
         (then or tools.escalate)(ctx, f"no replacement found for {', '.join(unmapped)}: {incident['error']}", cause)

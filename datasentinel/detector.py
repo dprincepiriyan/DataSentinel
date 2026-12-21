@@ -155,7 +155,8 @@ def _count(con, table, where, params=()) -> int:
 
 def check(con, db, p: dict, table: str) -> tuple[dict, list[dict]]:
     """Return (observed schema, check results). Each result: check, passed, observed, expected."""
-    observed = schema(con, table)
+    found = fields(con, table)  # a nested a.b is read as "a"."b"
+    observed = {name: typ for name, (typ, _) in found.items()}
     columns = p.get("contract", {}).get("columns", {})
     results = []
 
@@ -175,7 +176,7 @@ def check(con, db, p: dict, table: str) -> tuple[dict, list[dict]]:
 
     key = p.get("contract", {}).get("unique", [])  # rows unique by several columns together, e.g. product and warehouse
     if key and set(key) <= observed.keys():
-        n = con.execute(f"SELECT count(*) - count(DISTINCT ({', '.join(map(ident, key))})) FROM {table}").fetchone()[0]
+        n = con.execute(f"SELECT count(*) - count(DISTINCT ({', '.join(found[c][1] for c in key)})) FROM {table}").fetchone()[0]
         results.append({"check": f"unique:{'+'.join(key)}", "passed": n == 0, "observed": f"{n} duplicates", "expected": "0 duplicates"})
 
     rows = con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
@@ -185,7 +186,7 @@ def check(con, db, p: dict, table: str) -> tuple[dict, list[dict]]:
     for col, spec in columns.items():
         if observed.get(col) != spec["type"]:
             continue  # already reported by the schema check, and comparisons on the wrong type are meaningless
-        q = ident(col)
+        q = found[col][1]
         if spec.get("not_null"):
             n = _count(con, table, f"{q} IS NULL")
             results.append({"check": f"not_null:{col}", "passed": n == 0, "observed": f"{n} nulls", "expected": "0 nulls"})

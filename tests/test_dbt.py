@@ -210,3 +210,21 @@ def test_a_bigquery_fix_is_written_back_as_bigquery_sql():
     assert "TIMESTAMP_MICROS(CAST(issued_at AS INT64) * 1000)" in model  # BigQuery's function, not DuckDB's
     shimmed = dbt.shim("SELECT amount FROM billing.raw_invoices", "billing.raw_invoices", "SELECT total AS amount FROM billing.raw_invoices", pipelines["stg_invoices"])
     assert "total AS amount" in shimmed and "`" not in shimmed  # stays DuckDB SQL until it is written as a model
+
+
+def test_a_nested_field_of_a_dbt_seed_is_read_by_its_path(tmp_path):
+    """No warehouse needed: money.amount in a seed table is "money"."amount", not one column called "money.amount"."""
+    from datasentinel import detector, rules_fixer, tools
+    con, db = duckdb.connect(), store.connect(tmp_path / "state.db")
+    con.execute("CREATE SCHEMA s; CREATE TABLE s.raw AS SELECT 1 AS id, {'amount': 2.5::DOUBLE} AS money")
+    run = db.execute("INSERT INTO runs (pipeline, version, status, started_at) VALUES ('raw', 1, 'failed', ?)", (store.now(),)).lastrowid
+    db.execute("INSERT INTO schema_snapshots (run_id, pipeline, schema_json) VALUES (?, 'raw', ?)", (run, json.dumps(detector.schema(con, "s.raw"))))
+    pipelines = {"raw": {"target": "s.raw", "_dbt": "seed", "contract": {"columns": {"id": {"type": "INTEGER"}, "amount": {"type": "DOUBLE"}}}}}
+    diff = tools.get_schema_diff(tools.Context(0, "raw", pipelines, con, db), "raw")
+    assert diff["read_as"]["money.amount"] == '"money"."amount"'
+    exprs, unmapped, _ = rules_fixer.build_mapping(pipelines["raw"]["contract"]["columns"], diff["diff"], diff["observed"], diff["read_as"], {})
+    assert not unmapped and con.execute(f"SELECT {exprs['amount']} FROM s.raw").fetchone()[0] == 2.5
+    # after the fix is deployed, the nested shape becomes the raw table's contract and its checks must still run
+    contract = {"columns": {"id": {"type": "INTEGER"}, "money.amount": {"type": "DOUBLE", "not_null": True}}, "unique": ["money.amount"]}
+    _, results = detector.check(con, db, {"id": "raw", "contract": contract}, "s.raw")
+    assert all(r["passed"] for r in results), results
