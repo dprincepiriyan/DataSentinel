@@ -284,6 +284,11 @@ def sandbox_run(project: Path, pipelines: dict, con, db, failed: str, files: dic
                 if r["unique_id"] in p["_tests"] and r["status"] in ("fail", "error")]
             if pid == model:
                 entry["profile"] = detector.profile(con, target)
+                # checks can't tell a repaired table from one with the bad rows deleted; exact duplicates may go
+                records = con.execute(f"SELECT count(*) FROM (SELECT DISTINCT * FROM {p['target']})").fetchone()[0]
+                if entry["rows"] < records:
+                    entry["failures"].append(f"deletes data: {records - entry['rows']} of {records} different rows now in {pid} are missing"
+                                             " from the output; if the data is bad or missing, escalate")
         entry["passed"] = not entry["failures"]
         if not entry["passed"]:
             report["passed"] = False

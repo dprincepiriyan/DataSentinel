@@ -64,6 +64,10 @@ def test_dbt_misses_amounts_x100_and_datasentinel_holds_the_reports_back(shop):
     fixed = dbt.sandbox_run(project, pipelines, con, db, "raw_payments", {"stg_payments": sql.replace("amount / 100 as amount", "amount / 10000 as amount")})
     assert fixed["passed"] and {e["id"] for e in fixed["pipelines"]} == {"stg_payments", "customers", "orders"}
     assert "amount" in fixed["pipelines"][0]["profile"]
+    # the same fix, but also dropping a fifth of the payments: every check passes, so the sandbox compares with what is there now
+    fewer = "select * from (" + sql.replace("amount / 100 as amount", "amount / 10000 as amount") + ") as f where payment_id % 5 <> 0"
+    dropped = dbt.sandbox_run(project, pipelines, con, db, "raw_payments", {"stg_payments": fewer})
+    assert not dropped["passed"] and "deletes data" in dropped["pipelines"][0]["failures"][-1]
     assert con.execute("SELECT sum(amount) FROM ds_test.orders").fetchone()[0] == revenue  # production untouched
 
 
