@@ -10,8 +10,11 @@ from sqlglot.errors import SqlglotError
 
 from . import lineage, registry
 
-# DuckDB functions that read files, the network or the environment
-BLOCKED_FUNCTIONS = {"getenv", "glob", "query", "query_table", "sniff_csv", "parquet_metadata", "parquet_schema"}
+# functions that read files, the network or the environment, or run other SQL: DuckDB's, and the warehouse's,
+# as dbt builds a fix in Postgres or BigQuery with its own login
+BLOCKED_FUNCTIONS = {"getenv", "glob", "query", "query_table", "sniff_csv", "parquet_metadata", "parquet_schema",
+                     "external_query", "query_to_xml", "query_to_xml_and_xmlschema", "cursor_to_xml", "set_config"}
+BLOCKED_PREFIXES = ("read_", "pg_", "lo_", "dblink", "postgres_")
 
 
 class PatchError(ValueError):
@@ -62,7 +65,7 @@ def _validate_one(pid: str, sql: str, pipelines: dict) -> dict:
             raise PatchError(f"may only read {sorted(allowed)}, not {table.sql('duckdb')}")
     for func in tree.find_all(exp.Func):
         name = (func.name if isinstance(func, exp.Anonymous) else func.sql_name()).lower()
-        if name in BLOCKED_FUNCTIONS or name.startswith("read_"):
+        if name in BLOCKED_FUNCTIONS or name.startswith(BLOCKED_PREFIXES):
             raise PatchError(f"function {name} is not allowed")
     if made_up := _constant_fills(tree) - _constant_fills(sqlglot.parse_one(p["transform"], read="duckdb")):  # the current SQL's own are fine
         raise PatchError(f"may not fill missing values with a made-up value ({sorted(made_up)[0]}); if the data is missing, escalate")

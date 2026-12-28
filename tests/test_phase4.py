@@ -126,6 +126,8 @@ def test_sandbox_catches_a_patch_that_breaks_downstream(env):
     ("SELECT * FROM read_text('/etc/passwd')", "may only read"),
     ("SELECT * FROM '/etc/passwd'", "may only read"),
     ("SELECT getenv('HOME') AS x, * FROM source", "getenv"),
+    ("SELECT pg_read_file('/etc/passwd') AS x, * FROM source", "pg_read_file"),  # dbt builds fixes in the warehouse
+    ("SELECT * FROM source WHERE query_to_xml('DROP TABLE raw.payments', true, true, '') IS NULL", "query_to_xml"),
     ("SELECT * FROM source; DROP TABLE raw.payments", "single SELECT"),
     ("DELETE FROM raw.payments", "single SELECT"),
     ("SELECT * FROM staging.payments", "may only read"),

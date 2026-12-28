@@ -176,7 +176,10 @@ def model_sql(sql: str, pipelines: dict, model: str) -> str:
     for table in list(tree.find_all(exp.Table)):
         if (pid := targets.get(f"{table.db}.{table.name}")) is not None:
             table.replace(exp.Table(this=exp.to_identifier(f"__ref_{pid}__"), alias=table.args.get("alias")))
-    return config + re.sub(r'"?__ref_(\w+?)__"?', r"{{ ref('\1') }}", tree.sql(dialect=pipelines[model]["_dialect"], pretty=True))
+    out = tree.sql(dialect=pipelines[model]["_dialect"], pretty=True)
+    if re.search(r"\{[{%#]", out):  # dbt runs a template even inside a string, with its own login: data must not write the model
+        raise patches.PatchError("the SQL may not contain {{, {% or {#: dbt would run it as a template")
+    return config + re.sub(r'"?__ref_(\w+?)__"?', r"{{ ref('\1') }}", out)
 
 
 def accept_shape(pipelines: dict, con, db, raw: str, incident_id: int, after_run: int) -> dict:
@@ -289,6 +292,19 @@ def sandbox_run(project: Path, pipelines: dict, con, db, failed: str, files: dic
                 if entry["rows"] < records:
                     entry["failures"].append(f"deletes data: {records - entry['rows']} of {records} different rows now in {pid} are missing"
                                              " from the output; if the data is bad or missing, escalate")
+                if failed in p["depends_on"]:  # and a column empties or fills up, against the raw table the model reads
+                    # shortcut: matches columns by name, so a renamed one isn't compared; a model that filters or joins can be refused wrongly
+                    raw = pipelines[failed]["target"]
+                    for col, (_, ref) in detector.fields(con, raw).items():
+                        if (now := entry["profile"].get(col)) is None:
+                            continue
+                        nulls, missing = con.execute(f"SELECT (SELECT count(*) - count({ref}) FROM {raw}),"
+                                                     f" (SELECT count(*) FROM (SELECT DISTINCT * FROM {raw}) WHERE {ref} IS NULL)").fetchone()
+                        if now.get("nulls", 0) > nulls:
+                            entry["failures"].append(f"empties data: {col} has {now['nulls']} empty values, {raw} has {nulls}")
+                        elif now.get("nulls", 0) < missing:
+                            entry["failures"].append(f"makes data up: {col} is empty in {missing} records of {raw} but in only"
+                                                     f" {now.get('nulls', 0)} of the output; if the data is missing, escalate")
         entry["passed"] = not entry["failures"]
         if not entry["passed"]:
             report["passed"] = False

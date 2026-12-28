@@ -68,6 +68,14 @@ def test_dbt_misses_amounts_x100_and_datasentinel_holds_the_reports_back(shop):
     fewer = "select * from (" + sql.replace("amount / 100 as amount", "amount / 10000 as amount") + ") as f where payment_id % 5 <> 0"
     dropped = dbt.sandbox_run(project, pipelines, con, db, "raw_payments", {"stg_payments": fewer})
     assert not dropped["passed"] and "deletes data" in dropped["pipelines"][0]["failures"][-1]
+    good = sql.replace("amount / 100 as amount", "amount / 10000 as amount")
+    emptied = dbt.sandbox_run(project, pipelines, con, db, "raw_payments", {"stg_payments": good.replace(
+        "amount / 10000 as amount", "case when id % 5 = 0 then null else amount / 10000 end as amount")})
+    assert not emptied["passed"] and "empties data: amount" in emptied["pipelines"][0]["failures"][-1]
+    psql("UPDATE ds_test.raw_payments SET amount = NULL WHERE id % 7 = 0")  # now some amounts are missing: a fix must not make them up
+    made_up = dbt.sandbox_run(project, pipelines, con, db, "raw_payments", {"stg_payments": good.replace(
+        "amount / 10000 as amount", "coalesce(amount, id) / 10000 as amount")})
+    assert not made_up["passed"] and "makes data up: amount" in made_up["pipelines"][0]["failures"][-1]
     assert con.execute("SELECT sum(amount) FROM ds_test.orders").fetchone()[0] == revenue  # production untouched
 
 
@@ -199,6 +207,8 @@ def test_rewriting_a_model_keeps_its_config_and_refuses_incremental_ones():
     pipelines = {"raw": {"target": "s.raw"}, "m": {"target": "s.m", "_yaml": file, "_dialect": "postgres"}}
     new = dbt.model_sql("select a from s.raw", pipelines, "m")
     assert new.startswith("{{ config(\n  materialized='table',\n  tags=['a (b)']) }}\n") and "{{ ref('raw') }}" in new
+    with pytest.raises(patches.PatchError, match="template"):  # from a source value, say: dbt would run it with its login
+        dbt.model_sql("""select a, '{{ run_query("drop schema s cascade") }}' as note from s.raw""", pipelines, "m")
     pipelines["m"]["_yaml"] = "select * from {{ ref('raw') }} {% if is_incremental() %} where a > 1 {% endif %}"
     with pytest.raises(patches.PatchError, match="incremental"):
         dbt.model_sql("select a from s.raw", pipelines, "m")
